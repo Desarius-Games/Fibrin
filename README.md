@@ -3,7 +3,7 @@
 **A UDP transport library for real-time multiplayer games, written in Blood by [Desarius Games](https://desarius.games/)**<br>
 Blood 0.0.28 · Fibrin 0.3.6 · C ABI 3 · Wire protocol 2
 
-[Italiano](README.it.md) · [Build](#build-on-linux) · [Ecosystem](#the-desarius-ecosystem) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
+[Italiano](README.it.md) · [Build](#build-on-linux) · [Ecosystem](#the-desarius-ecosystem) · [Benchmarks](#benchmarks) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
 
 A game may need every inventory change in order, yet only the newest position of a moving player. Fibrin lets you choose delivery per message, with eight independent flows per peer. A missing command on one ordered flow does not hold up the next ordered message on another.
 
@@ -97,6 +97,93 @@ In a hosted match, **Aorta** resolves an invitation and selects the relay. **Atr
 | **Fibrin SDKs and integrations** | C/C++, Go, Java, .NET, JavaScript, Unity, Unreal and the WebTransport gateway | Separate licenses for packages outside this repository |
 
 The wider [Desarius technology catalog](https://desarius.games/technology/) covers simulation with **Legion**, cross-platform math with **Bitstream64**, animation with **Phalanx**, world building and production tools. Each product has its own availability and licensing terms.
+
+### How a hosted match fits together
+
+We build strategy and co-op games at [Desarius Games](https://desarius.games/). In a battle, an order to move a squad must survive a lost packet. Its position can be out of date by the next frame. We built Fibrin so the game can express that distinction and keep the same transport across engines.
+
+This is the intended architecture. Aorta handles invitations and placement. The host approves guests and owns the simulation. The game loop sends Fireball messages over separate Fibrin connections to Atrium. Pulse receives metrics outside the forwarding path. A browser can connect through a separately licensed gateway.
+
+```mermaid
+flowchart TD
+    G["Guest · Fireball"] -. "Invite" .-> A["Aorta"]
+    A -. "Room assignment" .-> R["Atrium · relay"]
+    H["Host · Fireball"] -. "Admission" .-> R
+    G <-->|UDP| F1["Fibrin"]
+    F1 <--> R
+    R <--> F2["Fibrin"]
+    F2 <-->|UDP| H
+    B["Browser"] <-->|WebTransport| W["Gateway"]
+    W <-->|Fibrin| R
+    A -.-> P["Pulse"]
+    R -.-> P
+    classDef core fill:#e43229,stroke:#e43229,color:#fff
+    class F1,F2 core
+```
+
+**Connections.** For N players, a full mesh needs N(N−1)/2 pairwise links. One connection per player to a dedicated relay needs N. At 64 players that is **2,016 vs 64** logical links, a 96.8% reduction. This is a topology calculation. Broadcasting every player's update to every other player can still cost O(N²) in forwarded copies. The relay also adds a hop.
+
+### How Fibrin selects work
+
+```mermaid
+flowchart LR
+    Q["Send queue"] --> D{"Contiguous ready FIFO?"}
+    D -->|Yes| C["Resume at cursor"]
+    D -->|No| S["Scan eligible slots"]
+    C --> B["Pack compatible messages"]
+    S --> B
+    B --> U["UDP datagram"]
+```
+
+With **s** slots and **b** send decisions, scanning all slots each time can take O(b × s) inspections. On a dense, ready FIFO the [cursor](src/peer.blood) advances directly, reducing selection to O(b). Gaps, special priorities or retries can require a scan. This bound covers selection only. Encoding, copying and acknowledgments still cost CPU.
+
+## Benchmarks
+
+We measured two different questions on an Intel Core i9-12900K running Ubuntu 24.04 under WSL2. Lower values are better in the tables. The CSV files contain individual measurements. The private server binaries and test harnesses are outside this release.
+
+### What does the transport cost on its own?
+
+**CPU nanoseconds per delivered 64-byte ordered message**, median of 10 runs per cell. Each run delivered 480,000 messages in memory on a single stream. We alternated implementation order, used a simulated 60 ms round trip with zero loss and an MTU of 1,200 bytes. Fibrin used profile 11. [KCP C](https://github.com/skywind3000/kcp) used `ikcp_nodelay(1,10,2,1)` and windows of 128. The batch is the number of messages ready together.
+
+| Batch | Fibrin 0.3.5 | Fibrin 0.3.6 | KCP C |
+| ---: | ---: | ---: | ---: |
+| 1 | 282.18 | 240.83 | **124.27** |
+| 4 | 115.95 | 105.16 | **81.05** |
+| 8 | 88.37 | 75.37 | 75.40 |
+| 16 | 80.16 | **61.11** | 74.10 |
+| 32 | 90.84 | **58.18** | 72.68 |
+| 64 | 130.26 | **57.61** | 71.12 |
+
+**KCP C leads on single messages.** Fibrin 0.3.6 costs 1.94× as much there. At eight messages they are effectively tied. At 64, Fibrin uses 19.0% less CPU time per message than KCP C and 55.8% less than Fibrin 0.3.5. At that batch size Fibrin sent four data datagrams and one ACK (4,469 bytes including IPv4/UDP), versus five and two (7,364 bytes) for KCP C. Waiting to fill a batch adds latency. Send commands when they are ready.
+
+In a separate unreliable test, the compact profile (75) cut the Fibrin header from 18 to 10 bytes. At 32 bytes of payload, median CPU time fell from 143.42 to 93.00 ns per message on 0.3.6.
+
+CSV · [0.3.6 vs KCP C](docs/micro-036.csv) · [0.3.5 vs KCP C](docs/micro-035.csv) · [Packets](docs/packets.csv) · [RAW 0.3.6](docs/raw-036.csv) · [RAW 0.3.5](docs/raw-035.csv)
+
+### What does a 64-player room cost?
+
+One host and 63 simulated guests used IPv4 UDP loopback. Each guest sent 15 inputs of 32 bytes and received 15 state updates of 96 bytes per second, plus one ordered 64-byte message per second in each direction. **Only 1 in 16 deliveries used reliable transport.** R1 is our .NET 10 reference relay. It uses a local build of [KCP2K](https://github.com/MirrorNetworking/kcp2k) for sessions and unreliable traffic. We tested its reliable channel with the managed implementation and with native KCP C on both ends. The Desarius build uses Fibrin 0.3.6 with compact datagrams, `fibrin_step` on the client and a native Atrium relay.
+
+| Median across runs | Fibrin + Atrium | R1 + KCP C | R1 + KCP2K |
+| --- | ---: | ---: | ---: |
+| Server CPU, % of one logical CPU | 0.933 | 3.495 | 4.151 |
+| Server memory, PSS in MiB | 28.705 | 44.004 | 49.567 |
+| Delivery p50, ms | 0.208 | 0.207 | 0.231 |
+| Delivery p99, ms | 0.922 | 15.136 | 15.540 |
+| Inputs p99, ms | 0.981 | 1.043 | 1.485 |
+| State p99, ms | 0.723 | 0.922 | 2.271 |
+| Ordered p99, ms | 0.375 | 19.568 | 19.895 |
+| IP bytes per delivery, both legs | 227.28 | 230.25 | 230.37 |
+
+**The Desarius server used 73.3% less CPU than R1 with KCP C and 77.5% less than R1 with KCP2K.** Median delivery with native KCP C was within 0.001 ms of Desarius. The large p99 difference is concentrated in ordered messages. These are whole-server results. Runtime, scheduling, buffering and the relay all affect them. They cannot isolate the contribution of any one component or predict Internet latency.
+
+[All 18 accepted room runs (CSV)](docs/room.csv) · Six balanced orders, 2 s warm-up and 15 s measured per run, 30,240 deliveries each, **544,320 total**, zero missing or duplicate messages in accepted runs. We repeated the entire group for seed 736 after the load generator fell 35.1 ms behind its schedule, above the 10 ms limit. Server and generator ran on separate logical CPUs. Server CPU includes all server processes. We measured delivery from submission to application at the receiver and report medians of per-run percentiles.
+
+## What we plan to improve
+
+- Reduce the cost of the first command in a burst without delaying it to wait for other messages.
+- Repeat the room comparison across physical machines with jitter, loss and reordering. Track long sessions and reconnects.
+- Publish comparable workloads and per-run data alongside future changes so developers can check regressions on their own workloads.
 
 ## Licensing
 

@@ -3,7 +3,7 @@
 **Libreria di trasporto UDP per giochi multiplayer in tempo reale, scritta in Blood da [Desarius Games](https://desarius.games/)**<br>
 Blood 0.0.28 · Fibrin 0.3.6 · ABI C 3 · Protocollo 2
 
-[English](README.md) · [Compilazione](#compilare-su-linux) · [Ecosistema](#ecosistema-desarius) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
+[English](README.md) · [Compilazione](#compilare-su-linux) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
 
 Il gioco deve applicare ogni modifica all’inventario nell’ordine corretto. Per un giocatore in movimento può bastare la posizione più recente. Fibrin permette di scegliere come consegnare ogni messaggio, con otto flussi indipendenti per connessione. Un comando mancante su un flusso ordinato lascia procedere gli altri flussi.
 
@@ -97,6 +97,93 @@ Quando un ospite entra in una partita, **Aorta** risolve l’invito e individua 
 | **SDK e integrazioni Fibrin** | C/C++, Go, Java, .NET, JavaScript, Unity, Unreal e gateway WebTransport | Licenze separate per i pacchetti esterni al repository |
 
 Il [catalogo delle tecnologie Desarius](https://desarius.games/technology/) comprende anche la simulazione con **Legion**, la matematica multipiattaforma con **Bitstream64**, l’animazione con **Phalanx**, la costruzione dei mondi e gli strumenti di produzione. Disponibilità e condizioni di licenza dipendono dal prodotto.
+
+### Come si svolge una partita
+
+In [Desarius Games](https://desarius.games/) sviluppiamo giochi di strategia e cooperativi. In battaglia, l’ordine di spostare una squadra deve arrivare anche se si perde un pacchetto. La posizione dei soldati può essere già superata al fotogramma successivo. Abbiamo creato Fibrin perché il gioco possa distinguere questi casi e usare lo stesso trasporto con motori diversi.
+
+Questo è il progetto della rete. Aorta gestisce inviti e assegnazione delle stanze. L’host approva gli ospiti e controlla la simulazione. I giocatori scambiano messaggi Fireball tramite connessioni Fibrin distinte verso Atrium. Pulse riceve le metriche fuori dal percorso di inoltro. Per il browser è previsto un gateway con licenza separata.
+
+```mermaid
+flowchart TD
+    G["Ospite · Fireball"] -. "Invito" .-> A["Aorta"]
+    A -. "Assegnazione stanza" .-> R["Atrium · relay"]
+    H["Host · Fireball"] -. "Ammissione" .-> R
+    G <-->|UDP| F1["Fibrin"]
+    F1 <--> R
+    R <--> F2["Fibrin"]
+    F2 <-->|UDP| H
+    B["Browser"] <-->|WebTransport| W["Gateway"]
+    W <-->|Fibrin| R
+    A -.-> P["Pulse"]
+    R -.-> P
+    classDef core fill:#e43229,stroke:#e43229,color:#fff
+    class F1,F2 core
+```
+
+**Connessioni.** Con N giocatori una rete a maglia completa richiede N(N−1)/2 collegamenti fra coppie. Con un relay dedicato ne basta uno a giocatore. A 64 giocatori si passa da **2.016 a 64** collegamenti logici, il 96,8% in meno. È un calcolo sulla topologia. Inoltrare l’aggiornamento di ogni giocatore a tutti gli altri può ancora richiedere O(N²) copie e il relay aggiunge un passaggio.
+
+### Come Fibrin sceglie cosa inviare
+
+```mermaid
+flowchart LR
+    Q["Coda di invio"] --> D{"FIFO contigua e pronta?"}
+    D -->|Sì| C["Riparti dal cursore"]
+    D -->|No| S["Cerca nelle posizioni utilizzabili"]
+    C --> B["Raggruppa messaggi compatibili"]
+    S --> B
+    B --> U["Datagramma UDP"]
+```
+
+Con **s** posizioni e **b** decisioni di invio, ripetere una scansione completa ogni volta può richiedere O(b × s) verifiche. Su una coda FIFO contigua e pronta il [cursore](src/peer.blood) avanza direttamente e la selezione richiede O(b). Posizioni vuote, priorità particolari o ritrasmissioni possono richiedere una scansione. Il calcolo riguarda solo la selezione. Codifica, copie e conferme continuano a consumare CPU.
+
+## Benchmark
+
+Abbiamo misurato due aspetti su Intel Core i9-12900K con Ubuntu 24.04 in WSL2. Nelle tabelle i valori più bassi sono migliori. I CSV contengono le singole misure. Gli eseguibili dei server e gli strumenti di prova interni restano privati.
+
+### Quanto costa il solo trasporto?
+
+**Nanosecondi di CPU per messaggio ordinato da 64 byte consegnato**, mediana di 10 prove per cella. In ogni prova abbiamo consegnato in memoria 480.000 messaggi su un singolo flusso. Abbiamo alternato l’ordine delle implementazioni, simulato un’andata e ritorno di 60 ms senza perdite e impostato la MTU a 1.200 byte. Fibrin usava il profilo 11. [KCP C](https://github.com/skywind3000/kcp) usava `ikcp_nodelay(1,10,2,1)` e finestre di 128. Il gruppo indica quanti messaggi erano pronti insieme.
+
+| Gruppo | Fibrin 0.3.5 | Fibrin 0.3.6 | KCP C |
+| ---: | ---: | ---: | ---: |
+| 1 | 282,18 | 240,83 | **124,27** |
+| 4 | 115,95 | 105,16 | **81,05** |
+| 8 | 88,37 | 75,37 | 75,40 |
+| 16 | 80,16 | **61,11** | 74,10 |
+| 32 | 90,84 | **58,18** | 72,68 |
+| 64 | 130,26 | **57,61** | 71,12 |
+
+**KCP C è più veloce sul messaggio singolo.** In quel caso il costo di Fibrin 0.3.6 è 1,94 volte quello di KCP C. A otto messaggi sono quasi alla pari. A 64 Fibrin usa il 19,0% di tempo CPU in meno per messaggio rispetto a KCP C e il 55,8% in meno rispetto a Fibrin 0.3.5. A 64 messaggi Fibrin ha inviato quattro datagrammi dati e una conferma (4.469 byte compresi IPv4 e UDP), KCP C cinque e due (7.364 byte). Attendere di riempire un gruppo aggiunge latenza. Conviene inviare i comandi quando sono pronti.
+
+In una prova separata di invio inaffidabile il profilo compatto (75) ha ridotto l’intestazione Fibrin da 18 a 10 byte. Con 32 byte di dati il tempo CPU mediano sulla 0.3.6 è sceso da 143,42 a 93,00 ns per messaggio.
+
+CSV · [0.3.6 e KCP C](docs/micro-036.csv) · [0.3.5 e KCP C](docs/micro-035.csv) · [Pacchetti](docs/packets.csv) · [RAW 0.3.6](docs/raw-036.csv) · [RAW 0.3.5](docs/raw-035.csv)
+
+### Quanto costa una stanza con 64 giocatori?
+
+Un host e 63 ospiti simulati su UDP IPv4 locale. Ogni ospite inviava 15 input da 32 byte e riceveva 15 aggiornamenti di stato da 96 byte al secondo, più un messaggio ordinato da 64 byte al secondo per direzione. **Solo una consegna su 16 era affidabile.** R1 è il nostro relay di riferimento in .NET 10. Usa una versione locale di [KCP2K](https://github.com/MirrorNetworking/kcp2k) per sessioni e traffico inaffidabile. Sul canale affidabile abbiamo provato sia la versione gestita sia KCP C nativo su entrambe le estremità. La configurazione Desarius usa Fibrin 0.3.6 con datagrammi compatti, `fibrin_step` nel client e il relay nativo Atrium.
+
+| Mediana delle prove | Fibrin + Atrium | R1 + KCP C | R1 + KCP2K |
+| --- | ---: | ---: | ---: |
+| CPU server, % di una CPU logica | 0,933 | 3,495 | 4,151 |
+| Memoria server, PSS in MiB | 28,705 | 44,004 | 49,567 |
+| Consegna p50, ms | 0,208 | 0,207 | 0,231 |
+| Consegna p99, ms | 0,922 | 15,136 | 15,540 |
+| Input p99, ms | 0,981 | 1,043 | 1,485 |
+| Stati p99, ms | 0,723 | 0,922 | 2,271 |
+| Ordinati p99, ms | 0,375 | 19,568 | 19,895 |
+| Byte IP per consegna, entrambe le tratte | 227,28 | 230,25 | 230,37 |
+
+**Il server Desarius ha usato il 73,3% di CPU in meno rispetto a R1 con KCP C e il 77,5% in meno rispetto a R1 con KCP2K.** La differenza fra le mediane di consegna di Desarius e R1 con KCP C è di circa 0,001 ms. Il divario sul p99 si concentra sui messaggi ordinati. Le misure riguardano il server completo. Runtime, pianificazione degli invii, buffer e relay contribuiscono al risultato. Queste prove non isolano il contributo di ciascun componente e non prevedono la latenza su Internet.
+
+[Le 18 prove valide della stanza (CSV)](docs/room.csv) · Sei ordini di esecuzione bilanciati, 2 s di riscaldamento e 15 s di misura per prova, 30.240 consegne ciascuna, **544.320 in totale**, nessun messaggio perso o duplicato nelle prove valide. Abbiamo ripetuto l’intero gruppo con seme 736 perché il generatore aveva accumulato 35,1 ms di ritardo, oltre il limite di 10 ms. Server e generatore giravano su CPU logiche distinte. La CPU del server comprende tutti i suoi processi. Misuriamo il tempo dall’invio alla consegna all’applicazione ricevente e riportiamo la mediana dei percentili calcolati per ogni prova.
+
+## Prossimi passi
+
+- Ridurre il costo del primo comando di una sequenza senza ritardarlo in attesa di altri messaggi.
+- Ripetere il confronto fra macchine fisiche con ritardi variabili, perdite e riordino dei pacchetti. Misurare sessioni lunghe e riconnessioni.
+- Pubblicare carichi confrontabili e dati per singola prova a ogni modifica significativa, così gli sviluppatori potranno verificare eventuali regressioni nei propri giochi.
 
 ## Licenze
 
