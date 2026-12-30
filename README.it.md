@@ -5,7 +5,7 @@
 **Libreria di trasporto UDP per giochi multiplayer in tempo reale, scritta in Blood da [Desarius Games](https://desarius.games/)**<br>
 Blood 0.0.28 · Fibrin 0.3.6 · ABI C 3 · Protocollo 2
 
-[English](README.md) · [Compilazione](#compilare-su-linux) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
+[English](README.md) · [Compilazione](#compilare-su-linux) · [Test](#eseguire-i-test-del-nucleo) · [ABI C](#interfaccia-c) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
 
 **[Scarica il repository](https://github.com/Desarius-Games/Fibrin/archive/refs/heads/main.zip)** e apri [docs/it.html](docs/it.html) in locale per i grafici, lo schema interattivo della rete e i comandi di compilazione in 33 lingue. Mantieni insieme i file della cartella [docs](docs/). GitHub mostra il sorgente HTML.
 
@@ -85,9 +85,39 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -Ibuild build/demo.c -Lbuild -lfibrin -o b
 LD_LIBRARY_PATH="$PWD/build" ./build/demo
 ```
 
-Il programma stampa `Delivered and acknowledged`. L’[interfaccia C](src/abi.blood) espone anche `fibrin_step` per elaborare più record in una chiamata. Nel ciclo di gioco usa ogni handle sul thread che lo ha creato, passa tempi in millisecondi che non tornano indietro e rispetta la scadenza di `fibrin_next` anche quando non arrivano pacchetti.
+Il programma stampa `Delivered and acknowledged`.
 
 </details>
+
+## Eseguire i test del nucleo
+
+Con Blood 0.0.28 installato, esegui il comando dalla radice del repository. I test usano peer in memoria e un orologio simulato. Funzionano offline senza server, SDK o motore di gioco.
+
+```bash
+(cd src && BLOOD_CPU=generic blood test --release --offline)
+```
+
+Il risultato atteso è `passed=49 failed=0 skipped=0 refused=0`. Togli `--release` per eseguire gli stessi test nella macchina virtuale di Blood.
+
+| File | Test | Cosa verifica |
+| --- | ---: | --- |
+| [peer_tests.blood](src/peer_tests.blood) | 30 | Ordine, conferme, limiti delle code, ritrasmissioni e riuso dei buffer |
+| [path_tests.blood](src/path_tests.blood) | 6 | Ritmo degli invii, controllo del flusso, interruzioni e MTU del percorso |
+| [compact_tests.blood](src/compact_tests.blood) | 4 | Negoziazione dei profili, datagrammi compatti e buffer di uscita insufficienti |
+| [fragment_tests.blood](src/fragment_tests.blood) | 4 | Frammenti mancanti, ricomposizione e indipendenza dei flussi |
+| [refresh_tests.blood](src/refresh_tests.blood) | 4 | Richieste di aggiornamento dello stato, versioni superate ed eventi in attesa |
+| [recovery_tests.blood](src/recovery_tests.blood) | 1 | Recupero dell’ultimo messaggio dopo perdite di dati e conferme |
+
+## Interfaccia C
+
+Il [manifest del pacchetto](src/package.blood) elenca le 21 funzioni esportate da [abi.blood](src/abi.blood). Blood richiede una [dichiarazione FFI](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md) per queste esportazioni, che permettono al motore di gioco di chiamare la libreria tramite l’ABI C 3. Fibrin non dichiara importazioni di funzioni C esterne né librerie native di terzi. L’header generato dichiara anche le funzioni di supporto del runtime Blood. La libreria opera nel processo dell’applicazione con i suoi permessi.
+
+- Usa l’header generato con la libreria. Prima di aprire un peer verifica che `fibrin_version()` restituisca `3`.
+- Usa ogni handle sul thread che lo ha aperto. Dopo il successo di `fibrin_close` smetti di utilizzarlo.
+- Mantieni validi tutti i buffer per la durata della chiamata. Ogni buffer scrivibile richiede accesso esclusivo alla propria memoria e non deve sovrapporsi agli altri argomenti.
+- Usa `fibrin_step` per elaborare più record. Passa tempi in millisecondi che non tornano indietro e rispetta la scadenza di `fibrin_next` anche quando non arrivano pacchetti.
+
+Per segnalazioni riservate consulta [SECURITY.md](SECURITY.md).
 
 ## Ecosistema Desarius
 
@@ -216,7 +246,7 @@ Consulta le [sezioni 3.1–3.4](https://www.mozilla.org/en-US/MPL/2.0/#responsib
 
 Contatta **Desarius Games S.R.L.** per condizioni di redistribuzione diverse, ad esempio per distribuire modifiche a Fibrin senza fornirne i sorgenti ai sensi della MPL. Serve un accordo scritto separato che individui versioni, prodotti e diritti concessi. Se rispetti la MPL, la licenza commerciale è facoltativa anche per un gioco a pagamento.
 
-Le due opzioni riguardano il nucleo di Fibrin in `src/` e gli esempi di codice dei README. Questa distribuzione non concede diritti su altri prodotti, servizi, marchi o repository privati Desarius. I componenti di terzi mantengono le proprie condizioni. Quando distribuisci binari nativi, verifica il runtime e la libreria standard di Blood e conserva le licenze e le attribuzioni applicabili fornite con gli strumenti di compilazione.
+Le due opzioni riguardano il nucleo di Fibrin e i relativi test in `src/` e gli esempi di codice dei README. Questa distribuzione non concede diritti su altri prodotti, servizi, marchi o repository privati Desarius. I componenti di terzi mantengono le proprie condizioni. Quando distribuisci binari nativi, verifica il runtime e la libreria standard di Blood e conserva le licenze e le attribuzioni applicabili fornite con gli strumenti di compilazione.
 
 Prima di proporre codice, [contatta il team](https://desarius.games/contact/) per concordare i diritti di distribuzione del contributo con entrambe le opzioni.
 

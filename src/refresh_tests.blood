@@ -1,0 +1,123 @@
+namespace fibrin
+
+test "newer requests keep one notification with their own deadline and the original queue position" {
+    let a = Peer.open(27)
+    a.features = DELTAS
+    let m = Message { mode: SEQUENCED, flow: 1, key: 7, generation: 1, seq: 4 }
+    assert a.send(m, b"full") == 1
+    let w: [u8; 1200] = [0; 1200]
+    assert a.poll(mut w) == 34
+    m.mode = DELTA
+    m.seq = 2
+    assert a.advance(2) == 1 && receive_request(mut a, m) == 1
+    assert a.advance(4) == 1 && receive_data(mut a, Message { mode: RAW }, b"other") == 1
+    m.seq = 4
+    assert a.advance(249) == 1 && receive_request(mut a, m) == 1 && a.rx_count == 2
+    assert a.next() == 254
+    assert a.advance(252) == 1 && a.event(mut w[..19]) == SHORT
+    assert a.event(mut w) == 20 && w[0] == REFRESH && std.bytes.load_u64_le(w, 12) == 4
+    assert a.event(mut w) == 25 && w[0] == RAW && a.event(mut w) == 0
+    assert receive_request(mut a, m) == 1 && a.rx_count == 0
+}
+
+test "equal and late refresh versions neither extend nor rearm" {
+    let a = Peer.open(28)
+    a.features = DELTAS
+    let m = Message { mode: SEQUENCED, key: 8, generation: 2, seq: 8 }
+    assert a.send(m, b"x") == 1
+    let w: [u8; 1200] = [0; 1200]
+    assert a.poll(mut w) == 31
+    m.mode = DELTA
+    m.seq = 6
+    assert a.advance(2) == 1 && receive_request(mut a, m) == 1
+    assert a.advance(249) == 1 && receive_request(mut a, m) == 1
+    m.seq = 4
+    assert receive_request(mut a, m) == 1 && a.next() == 252
+    assert a.advance(252) == 1 && a.rx_count == 0 && a.expired == 1
+    a.trim()
+    m.seq = 6
+    assert receive_request(mut a, m) == 1 && a.rx_count == 0
+    m.seq = 8
+    assert receive_request(mut a, m) == 1 && a.rx_count == 1
+    m.mode = SEQUENCED
+    m.seq = 9
+    assert a.send(m, b"full") == 1 && a.poll(mut w) == 34 && a.rx_count == 1
+    m.generation = 3
+    m.seq = 2
+    assert a.send(m, b"new") == 1 && a.rx_count == 0
+    m.mode = DELTA
+    m.generation = 2
+    m.seq = 9
+    assert receive_request(mut a, m) == 1 && a.rx_count == 0
+    m.generation = 3
+    m.seq = 2
+    assert receive_request(mut a, m) == 1 && a.rx_count == 1
+}
+
+test "a pending request survives an older base but not a superseding full state" {
+    let b = Peer.open(29)
+    b.features = DELTAS
+    let m = Message { mode: DELTA, key: 8, generation: 2, seq: 6 }
+    assert request_full(mut b, m) == 1
+    m.mode = SEQUENCED
+    m.seq = 5
+    assert receive_data(mut b, m, b"old") == 1 && b.refreshes.len() == 1
+    m.seq = 7
+    assert receive_data(mut b, m, b"fresh") == 1 && b.refreshes.is_empty()
+    m.mode = DELTA
+    m.seq = 8
+    assert request_full(mut b, m) == 1
+    m.mode = SEQUENCED
+    m.generation = 3
+    m.seq = 1
+    assert receive_data(mut b, m, b"new") == 1 && b.refreshes.is_empty()
+}
+
+test "full admission preserves unrelated events and never evicts state history" {
+    let a = Peer.open(30)
+    a.features = DELTAS
+    let m = Message { mode: SEQUENCED, flow: 1, generation: 1, seq: 4 }
+    let w: [u8; 1200] = [0; 1200]
+    for i in 0..256u64 {
+        assert a.advance(i) == 1
+        m.key = i.to_u32()
+        assert a.send(m, b"x") == 1 && a.poll(mut w) == 31
+    }
+    assert a.keys_out.len() == 256 && std.mem.size_of<StateHead>() <= 32
+    m.mode = DELTA
+    m.key = 0
+    m.seq = 2
+    assert receive_request(mut a, m) == 1
+    for _ in 0..126 { assert receive_data(mut a, Message { mode: RAW, flow: 1 }, b"x") == 1 }
+    for _ in 0..121 { assert receive_data(mut a, Message { mode: RAW, flow: 2 }, b"y") == 1 }
+    assert a.rx_count == 248
+    let used = a.stat(13)
+    m.key = 1
+    assert receive_request(mut a, m) == BLOCK
+    m.key = 0
+    m.seq = 4
+    assert receive_request(mut a, m) == 1 && a.rx_count == 248 && a.stat(13) == used
+    m.mode = SEQUENCED
+    m.key = 256
+    assert a.send(m, b"x") == BLOCK && a.rx_count == 248 && a.keys_out.len() == 256
+    assert a.event(mut w) == 20 && w[0] == REFRESH && std.bytes.load_u64_le(w, 12) == 4
+    m.mode = DELTA
+    m.key = 1
+    m.seq = 2
+    assert receive_request(mut a, m) == 1 && a.stat(13) == used
+    for _ in 0..126 { assert a.event(mut w) == 21 && w[0] == RAW && w[20] == 'x' }
+    for _ in 0..121 { assert a.event(mut w) == 21 && w[0] == RAW && w[20] == 'y' }
+    assert a.event(mut w) == 20 && w[0] == REFRESH && std.bytes.load_u32_le(w, 4) == 1
+    a.trim()
+    m.key = 0
+    m.seq = 4
+    assert receive_request(mut a, m) == 1 && a.rx_count == 0
+    m.mode = SEQUENCED
+    m.generation = 2
+    m.seq = 1
+    assert a.send(m, b"new") == 1 && a.keys_out.len() == 256
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

@@ -1,0 +1,40 @@
+namespace fibrin
+
+// A quiet sender cannot rely on later application data to elicit fresh acknowledgements
+test "a final isolated datagram survives consecutive data and ACK bursts on a measured path" {
+    let a = Peer.open(711)
+    let b = Peer.open(711)
+    let w: [u8; 1200] = [0; 1200]
+    let body: [u8; 508] = [92; 508]
+    for i in 0..16u64 {
+        assert a.advance(i * 100) == 1 && b.advance(i * 100 + 30) == 1
+        assert a.send(Message { mode: ORDERED }, b"x") == 1
+        assert a.poll(mut w) == 23 && b.input(w[..23]) == 1
+        assert b.event(mut w) == 21 && b.poll(mut w) == 17
+        assert a.advance(i * 100 + 60) == 1 && a.input(w[..17]) == 1
+    }
+    assert a.rto == 75
+    assert a.advance(1600) == 1
+    assert a.send(Message { mode: ORDERED, seq: 713 }, body) == 1
+    for attempt in 1..12u64 {
+        let due = a.next()
+        assert a.advance(due) == 1
+        assert a.poll(mut w) == 530
+        assert std.bytes.load_u32_le(w, 12).to_u64() == 16 + attempt
+        if attempt <= 5 { continue }
+        assert b.advance(due + 30) == 1 && b.input(w[..530]) == 1
+        assert b.event(mut w) == if attempt == 6 { 528 } else { 0 }
+        assert b.poll(mut w) == 17
+        if attempt == 11 {
+            assert a.advance(due + 60) == 1 && a.input(w[..17]) == 1
+        }
+    }
+    assert a.now < 3600 && a.pending() == 0 && b.duplicates == 5
+    let .Some(outcome) = a.receipt() else { assert false; return }
+    assert outcome.id == 713 && outcome.attempts == 11 && outcome.reason == 0
+    assert a.receipt() is .None && !a.closed && !b.closed
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

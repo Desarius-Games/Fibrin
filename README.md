@@ -5,7 +5,7 @@
 **A UDP transport library for real-time multiplayer games, written in Blood by [Desarius Games](https://desarius.games/)**<br>
 Blood 0.0.28 · Fibrin 0.3.6 · C ABI 3 · Wire protocol 2
 
-[Italiano](README.it.md) · [Build](#build-on-linux) · [Ecosystem](#the-desarius-ecosystem) · [Benchmarks](#benchmarks) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
+[Italiano](README.it.md) · [Build](#build-on-linux) · [Tests](#run-the-core-tests) · [C ABI](#c-interface) · [Ecosystem](#the-desarius-ecosystem) · [Benchmarks](#benchmarks) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
 
 **[Download the repository](https://github.com/Desarius-Games/Fibrin/archive/refs/heads/main.zip)** and open [docs/index.html](docs/index.html) locally for the charts, interactive network diagram and build commands in 33 languages. Keep the [docs](docs/) folder together. GitHub displays the HTML source.
 
@@ -85,9 +85,39 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -Ibuild build/demo.c -Lbuild -lfibrin -o b
 LD_LIBRARY_PATH="$PWD/build" ./build/demo
 ```
 
-The program prints `Delivered and acknowledged`. The [C interface](src/abi.blood) also provides `fibrin_step` to process multiple records in one call. In a game loop, keep each handle on its creating thread, use nondecreasing milliseconds and service `fibrin_next` even when the network is quiet.
+The program prints `Delivered and acknowledged`.
 
 </details>
+
+## Run the core tests
+
+With Blood 0.0.28 installed, run this from the repository root. The tests use in-memory peers and simulated time. They run offline without a server, SDK or game engine.
+
+```bash
+(cd src && BLOOD_CPU=generic blood test --release --offline)
+```
+
+Expect `passed=49 failed=0 skipped=0 refused=0`. Omit `--release` to run the same suite in the Blood VM.
+
+| File | Tests | What it checks |
+| --- | ---: | --- |
+| [peer_tests.blood](src/peer_tests.blood) | 30 | Ordering, acknowledgments, queue limits, retransmission and buffer reuse |
+| [path_tests.blood](src/path_tests.blood) | 6 | Pacing, flow control, outages and path MTU |
+| [compact_tests.blood](src/compact_tests.blood) | 4 | Profile negotiation, compact datagrams and short output buffers |
+| [fragment_tests.blood](src/fragment_tests.blood) | 4 | Missing fragments, reassembly and isolation between flows |
+| [refresh_tests.blood](src/refresh_tests.blood) | 4 | State refresh requests, old versions and pending events |
+| [recovery_tests.blood](src/recovery_tests.blood) | 1 | Recovery of a final message when data and acknowledgments are lost |
+
+## C interface
+
+The [package manifest](src/package.blood) names the 21 functions exported by [abi.blood](src/abi.blood). Blood requires an [FFI declaration](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md) for these exports so a game engine can call the compiled library through C ABI 3. Fibrin declares no external C imports or third-party native libraries. The generated header also declares Blood runtime helpers. The library runs inside the host process with its permissions.
+
+- Use the header generated with the library. Check that `fibrin_version()` returns `3` before opening a peer.
+- Keep the handle on the thread that opened it. Once `fibrin_close` succeeds, discard the handle.
+- Keep all buffers valid for the call. Give each writable buffer exclusive access to its memory. It must not overlap any other argument.
+- Use `fibrin_step` to process multiple records. Pass nondecreasing milliseconds and service `fibrin_next` even when the network is quiet.
+
+See [SECURITY.md](SECURITY.md) for private reporting instructions.
 
 ## The Desarius ecosystem
 
@@ -216,7 +246,7 @@ See [sections 3.1–3.4](https://www.mozilla.org/en-US/MPL/2.0/#responsibilities
 
 Contact **Desarius Games S.R.L.** if you need different redistribution terms, such as shipping changes to Fibrin without providing their source under the MPL. This option requires a separate written agreement. The agreement identifies the covered versions, products and rights. A commercial license is optional when you comply with the MPL.
 
-Both options concern the Fibrin core in `src/` and the code examples in these READMEs. No other Desarius product, service, brand or private repository is licensed by this release. Third-party components retain their own terms. When shipping native builds, account for the Blood runtime and standard library and preserve the applicable license and attribution files from the toolchain.
+Both options concern the Fibrin core and its tests in `src/` and the code examples in these READMEs. No other Desarius product, service, brand or private repository is licensed by this release. Third-party components retain their own terms. When shipping native builds, account for the Blood runtime and standard library and preserve the applicable license and attribution files from the toolchain.
 
 Before contributing code, [contact the team](https://desarius.games/contact/) to discuss permission to distribute the contribution under both options.
 

@@ -1,0 +1,5 @@
+# Blood's local store can appear in the repository or in src/.
+.blood/
+
+# Native libraries, generated headers and the README demo.
+/build/
