@@ -1,0 +1,161 @@
+namespace fibrin
+
+pub const WIRE_VERSION: u8 = 2
+pub const MAX_DATA: u64 = 1160
+pub const ORDERED: u8 = 1
+pub const UNORDERED: u8 = 2
+pub const SEQUENCED: u8 = 3
+pub const RAW: u8 = 4
+priv const GROUP: u8 = 5
+pub const DELTA: u8 = 6
+pub const REFRESH: u8 = 8
+priv const MAX_GROUP: u64 = 16
+pub const BAD: i32 = -1
+pub const SHORT: i32 = -2
+pub const BLOCK: i32 = -3
+pub const LARGE: i32 = -4
+pub const CLOSED: i32 = -5
+pub const OLD: i32 = -6
+pub const INVALID_HANDLE: i32 = -7
+
+@derive(Copy)
+pub struct Message {
+    mode: u8 = 0
+    flow: u8 = 0
+    key: u32 = 0
+    generation: u32 = 0
+    seq: u64 = 0
+}
+
+pub fn Message.valid(m: Message) -> bool {
+    m.flow < 8 && m.mode >= ORDERED && (m.mode <= RAW || m.mode == DELTA) &&
+        (state_mode(m.mode) || (m.key == 0 && m.generation == 0))
+}
+
+// The common counter width is canonical, including across the 32-bit boundary
+priv fn wide(packet: u64, seq: u64) -> bool {
+    packet > 4294967295 || seq > 4294967295
+}
+
+priv fn header_size(mode: u8, extended: bool) -> u64 {
+    let width: u64 = if extended { 8 } else { 4 }
+    if mode == 0 { return 13 + width }
+    if mode == RAW { return 14 + width }
+    if state_mode(mode) { return 22 + 2 * width }
+    14 + 2 * width
+}
+
+priv fn write_prefix(mut dst: [u8], session: u64, packet: u64, m: Message) -> u64 {
+    dst[0] = 'F'
+    dst[1] = 'B'
+    dst[2] = WIRE_VERSION
+    dst[3] = m.mode | (m.flow << 3)
+    std.bytes.store_u64_le_slice(mut dst, 4, session)
+    if wide(packet, m.seq) {
+        dst[3] = dst[3] | 64
+        std.bytes.store_u64_le_slice(mut dst, 12, packet)
+        if m.mode != 0 && m.mode != RAW { std.bytes.store_u64_le_slice(mut dst, 20, m.seq) }
+        return header_size(m.mode, true)
+    }
+    std.bytes.store_u32_le_slice(mut dst, 12, packet.to_u32())
+    if m.mode != 0 && m.mode != RAW { std.bytes.store_u32_le_slice(mut dst, 16, m.seq.to_u32()) }
+    header_size(m.mode, false)
+}
+
+priv fn encode(mut dst: [u8], session: u64, packet: u64, m: Message, data: [u8]) -> i32 {
+    let n = write_prefix(mut dst, session, packet, m)
+    if state_mode(m.mode) {
+        std.bytes.store_u32_le_slice(mut dst, n - 10, m.key)
+        std.bytes.store_u32_le_slice(mut dst, n - 6, m.generation)
+    }
+    std.bytes.store_u16_le_slice(mut dst, n - 2, data.len().to_u16())
+    let _ = std.slice.copy_from(mut dst[n..], data)
+    (n + data.len()).to_i32()
+}
+
+// Only for bilaterally negotiated RAW. A paced path retains its feedback number
+priv fn write_compact(mut dst: [u8], session: u64, packet: u64, flow: u8, data: [u8]) -> i32 {
+    let n: u64 = if packet == 0 { 10 } else { 14 }
+    let marker: u8 = if packet == 0 { 192 } else { 128 }
+    dst[0] = marker | (flow << 3) | (data.len() >> 8).to_u8()
+    dst[1] = (data.len() & 255).to_u8()
+    std.bytes.store_u64_le_slice(mut dst, 2, session)
+    if packet != 0 { std.bytes.store_u32_le_slice(mut dst, 10, packet.to_u32()) }
+    let _ = std.slice.copy_from(mut dst[n..], data)
+    (n + data.len()).to_i32()
+}
+
+@derive(Copy)
+priv struct Frame {
+    msg: Message
+    packet: u64
+    start: u64
+    end: u64
+    first: u64 = 0
+    last: u64 = 0
+}
+
+// Validate every field, including any ACK trailer, before touching peer state
+priv fn decode(wire: [u8], session: u64, sent: u64) -> Option<Frame> {
+    if wire.len() < 17 || wire.len() > 1200 || wire[0] != 'F' || wire[1] != 'B' ||
+        wire[2] != WIRE_VERSION || std.bytes.load_u64_le(wire, 4) != session { return .None }
+    let mode = wire[3] & 7
+    let flow = (wire[3] >> 3) & 7
+    let extended = (wire[3] & 64) != 0
+    let trailer = (wire[3] & 128) != 0
+    let n = header_size(mode, extended)
+    if wire.len() < n { return .None }
+    let packet = if extended { std.bytes.load_u64_le(wire, 12) } else { std.bytes.load_u32_le(wire, 12).to_u64() }
+    if packet == 0 { return .None }
+    let frame = Frame { msg: Message { mode, flow }, packet, start: n, end: wire.len() }
+    if mode == 0 {
+        if flow != 0 || trailer || wire.len() != n || extended != wide(packet, 0) { return .None }
+        let extra = wire[n - 1].to_u64()
+        if packet > sent || extra > sent - packet { return .None }
+        frame.first = packet
+        frame.last = packet + extra
+        return .Some(frame)
+    }
+    if mode != RAW {
+        frame.msg.seq = if extended { std.bytes.load_u64_le(wire, 20) } else { std.bytes.load_u32_le(wire, 16).to_u64() }
+        if frame.msg.seq == 0 { return .None }
+    }
+    if extended != wide(packet, frame.msg.seq) { return .None }
+    if state_mode(mode) {
+        frame.msg.key = std.bytes.load_u32_le(wire, n - 10)
+        frame.msg.generation = std.bytes.load_u32_le(wire, n - 6)
+    }
+    let size = std.bytes.load_u16_le(wire, n - 2).to_u64()
+    if mode != GROUP && mode != PART && size > MAX_DATA { return .None }
+    if trailer {
+        frame.end -= 5
+        frame.first = std.bytes.load_u32_le(wire, frame.end).to_u64()
+        frame.last = frame.first + wire[frame.end + 4].to_u64()
+        if frame.first == 0 || frame.last > sent { return .None }
+    }
+    if frame.end != n + size { return .None }
+    if mode == DELTA && size != 0 && !valid_delta(frame.msg, wire[n..frame.end]) { return .None }
+    .Some(frame)
+}
+
+priv fn event_bytes(mut dst: [u8], m: Message, data: [u8]) -> i32 {
+    dst[0] = m.mode
+    dst[1] = m.flow
+    std.bytes.store_u16_le_slice(mut dst, 2, data.len().to_u16())
+    std.bytes.store_u32_le_slice(mut dst, 4, m.key)
+    std.bytes.store_u32_le_slice(mut dst, 8, m.generation)
+    std.bytes.store_u64_le_slice(mut dst, 12, m.seq)
+    let _ = std.slice.copy_from(mut dst[20..], data)
+    (20 + data.len()).to_i32()
+}
+
+priv fn read_event(src: [u8]) -> Message {
+    Message {
+        mode: src[0], flow: src[1], key: std.bytes.load_u32_le(src, 4),
+        generation: std.bytes.load_u32_le(src, 8), seq: std.bytes.load_u64_le(src, 12)
+    }
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

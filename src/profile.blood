@@ -1,0 +1,86 @@
+namespace fibrin
+
+pub const TRAILERS: u16 = 1
+pub const GROUPS: u16 = 2
+pub const DELTAS: u16 = 4
+pub const COMPACT_RAW: u16 = 64
+pub const FEATURES: u16 = 127
+pub const OFFER_BYTES: u64 = 24
+pub const INCOMPATIBLE: i32 = -8
+pub const NEED_FULL: i32 = -9
+
+@derive(Copy)
+pub struct Profile {
+    supported: u16 = 3
+    required: u16 = 0
+    limit: u16 = 1200
+}
+
+priv fn valid_profile(a: Profile) -> bool {
+    a.limit >= 256 && a.limit <= 1200 && (a.required & a.supported) == a.required
+}
+
+// The host must bind both offers to the same authenticated session
+pub fn offer(session: u64, role: u8, profile: Profile, mut dst: [u8]) -> i32 {
+    if session == 0 || (role != 1 && role != 2) || !valid_profile(profile) ||
+        (profile.supported & FEATURES) != profile.supported { return BAD }
+    if dst.len() < OFFER_BYTES { return SHORT }
+    dst[0] = 'F'
+    dst[1] = 'H'
+    dst[2] = 1
+    dst[3] = role
+    std.bytes.store_u64_le_slice(mut dst, 4, session)
+    dst[12] = WIRE_VERSION
+    dst[13] = WIRE_VERSION
+    dst[14] = 8
+    dst[15] = 0
+    std.bytes.store_u16_le_slice(mut dst, 16, profile.limit)
+    std.bytes.store_u16_le_slice(mut dst, 18, profile.supported)
+    std.bytes.store_u16_le_slice(mut dst, 20, profile.required)
+    std.bytes.store_u16_le_slice(mut dst, 22, 0)
+    OFFER_BYTES.to_i32()
+}
+
+priv fn parse_offer(session: u64, src: [u8]) -> Option<Profile> {
+    if src.len() != OFFER_BYTES || src[0] != 'F' || src[1] != 'H' || src[2] != 1 ||
+        (src[3] != 1 && src[3] != 2) || std.bytes.load_u64_le(src, 4) != session ||
+        src[12] == 0 || src[12] > WIRE_VERSION || src[13] < WIRE_VERSION ||
+        src[14] < 8 || src[15] != 0 || src[22] != 0 || src[23] != 0 { return .None }
+    let a = Profile {
+        limit: std.bytes.load_u16_le(src, 16),
+        supported: std.bytes.load_u16_le(src, 18),
+        required: std.bytes.load_u16_le(src, 20)
+    }
+    if !valid_profile(a) { return .None }
+    .Some(a)
+}
+
+pub fn Peer.negotiate(mut p: Peer, local: [u8], remote: [u8]) -> i32 {
+    if p.closed { return CLOSED }
+    if p.negotiated || p.packet != 0 || p.serial != 0 { return BAD }
+    let .Some(a) = parse_offer(p.session, local) else { return BAD }
+    let .Some(b) = parse_offer(p.session, remote) else { return INCOMPATIBLE }
+    let accepted = a.supported & b.supported & FEATURES
+    let required = a.required | b.required
+    if (accepted & PACING) != 0 && (accepted & TRAILERS) != 0 {
+        if (required & TRAILERS) == 0 { accepted = accepted ^ TRAILERS } else { accepted = accepted ^ PACING }
+    }
+    if (accepted & DISCOVERY) != 0 && (accepted & PACING) == 0 { accepted = accepted ^ DISCOVERY }
+    if local[3] == remote[3] || (a.supported & FEATURES) != a.supported ||
+        (accepted & required) != required { return INCOMPATIBLE }
+    p.features = accepted
+    p.limit = std.num.min(a.limit, b.limit).to_u64()
+    p.receive_limit = p.limit
+    p.negotiated = true
+    if (accepted & PACING) != 0 { reset_path(mut p) }
+    if (accepted & DISCOVERY) != 0 { start_search(mut p) }
+    1
+}
+
+pub fn Peer.maximum(p: Peer) -> u64 { std.num.min(MAX_DATA, p.limit - 38) }
+
+priv fn receive_maximum(p: Peer) -> u64 { std.num.min(MAX_DATA, p.receive_limit - 38) }
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

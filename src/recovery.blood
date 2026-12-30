@@ -1,0 +1,30 @@
+namespace fibrin
+
+// Count actual outstanding datagrams, including individual parts of a transfer
+priv fn isolated_send(p: Peer) -> bool {
+    let count: u64 = 0
+    for s in p.tx {
+        if s.live && s.msg.mode <= UNORDERED {
+            count += 1
+            if count > 1 { return false }
+        }
+    }
+    count == 1
+}
+
+// Only the final isolated datagram on a measured path gets extra repair opportunities
+// It still consumes the same congestion window and pacing budget as all other retries
+priv fn retry_delay(p: Peer, tries: u64) -> u64 {
+    if tries == 0 { return p.rto }
+    if p.srtt == 0 { return std.num.min(2000, p.rto << std.num.min(tries, 4)) }
+    if tries == 1 { return p.rto }
+    if !isolated_send(p) { return std.num.min(2000, p.rto << std.num.min(tries - 1, 4)) }
+    if tries == 2 { return p.rto }
+    let interval = std.num.max(150, p.rto + p.rto / 2)
+    let backoff = std.num.min(4, std.num.max(tries, 10) - 10)
+    std.num.min(2000, interval << backoff)
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

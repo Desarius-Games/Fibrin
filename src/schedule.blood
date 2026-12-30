@@ -1,0 +1,48 @@
+namespace fibrin
+
+pub const CONTROL: u8 = 0
+pub const INTERACTIVE: u8 = 1
+pub const NORMAL: u8 = 2
+pub const BULK: u8 = 3
+
+// Keep the default FIFO path until the host explicitly assigns lane policies
+pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
+    if p.closed { return CLOSED }
+    if flow >= 8 || priority > BULK || ttl == 0 || ttl > 250 || p.serial != 0 || p.packet != 0 { return BAD }
+    p.scheduled = true
+    p.lanes[flow.to_u64()].priority = priority
+    p.lanes[flow.to_u64()].ttl = ttl.to_u64()
+    1
+}
+
+priv fn lifetime(p: Peer, m: Message) -> u64 {
+    if m.mode <= UNORDERED { RELIABLE_AGE } else { p.lanes[m.flow.to_u64()].ttl }
+}
+
+priv fn full_admission(p: Peer, flow: u8) -> bool {
+    !p.scheduled || p.lanes[flow.to_u64()].priority == CONTROL
+}
+
+// One turn in eight serves the least recently visited ready lane
+priv fn precedes(p: Peer, candidate: u64, chosen: u64) -> bool {
+    let a = p.tx[candidate].msg
+    let b = p.tx[chosen].msg
+    if a.flow != b.flow {
+        let i = a.flow.to_u64()
+        let j = b.flow.to_u64()
+        if (p.packet & 7) == 7 && p.lanes[i].served != p.lanes[j].served {
+            return p.lanes[i].served < p.lanes[j].served
+        }
+        if p.lanes[i].priority != p.lanes[j].priority {
+            return p.lanes[i].priority < p.lanes[j].priority
+        }
+        let x = p.tx[candidate].born + lifetime(p, a)
+        let y = p.tx[chosen].born + lifetime(p, b)
+        if x != y { return x < y }
+    }
+    p.tx[candidate].ticket < p.tx[chosen].ticket
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

@@ -1,0 +1,10 @@
+Package {
+    name: "fibrin"
+    version: "0.3.6"
+    toolchain: "0.0.28"
+    ffi: Ffi { symbols: ["fibrin_*"] }
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

@@ -1,0 +1,282 @@
+namespace fibrin
+
+@export("fibrin_version")
+pub fn version() -> u32 { 3 }
+
+// Framed ABI probe. The caller owns both spans and a failed call writes nothing
+@export("fibrin_echo")
+pub fn echo(input: [u8], mut output: [u8]) -> i32 {
+    if input.len() > 1048576 { return -1 }
+    let at: u64 = 0
+    while at < input.len() {
+        if input.len() - at < 2 { return -1 }
+        at += 2 + std.bytes.load_u16_le(input, at).to_u64()
+    }
+    if at != input.len() { return -1 }
+    if output.len() < at { return -2 }
+    for i in 0..at { output[i] = input[i] }
+    at.to_i32()
+}
+
+@export("fibrin_open")
+pub fn open(session: u64) -> u64 {
+    if session == 0 { return 0 }
+    match std.hot.try_box_new(Box.new(Peer.open(session))) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+@export("fibrin_close")
+pub fn close(handle: u64) -> i32 {
+    let remaining = stat(handle, 15)
+    if remaining == std.u64.MAX { return INVALID_HANDLE }
+    if remaining != 0 || (stat(handle, 14) == 0 && stat(handle, 0) != 0) { return BLOCK }
+    if std.hot.try_box_drop<Box<Peer>>(handle) { 1 } else { INVALID_HANDLE }
+}
+
+@export("fibrin_finish")
+pub fn finish(handle: u64) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].finish().to_i32()
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_receipt")
+pub fn receipt(handle: u64, mut output: [u64]) -> i32 {
+    if output.len() != 6 { return BAD }
+    let .Some(state) = std.hot.try_box_take<Box<Peer>>(handle) else { return INVALID_HANDLE }
+    let p = state.view_of_mut()
+    let outcome = p[0].receipt()
+    if std.hot.try_box_put(handle, move state) is .Some(_) { return INVALID_HANDLE }
+    let .Some(r) = outcome else { return 0 }
+    output[0] = r.id
+    output[1] = r.sequence
+    output[2] = r.mode.to_u64()
+    output[3] = r.flow.to_u64()
+    output[4] = r.attempts
+    output[5] = r.reason.to_u64()
+    if r.reason == 0 { 1 } else { 2 }
+}
+
+@export("fibrin_trim")
+pub fn trim(handle: u64) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].trim()
+        1
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_send")
+pub fn send(handle: u64, now: u64, mode: u8, flow: u8, key: u32, generation: u32, seq: u64, data: [u8]) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        let status = p[0].advance(now)
+        if status < 0 { status } else { p[0].send(Message { mode, flow, key, generation, seq }, data) }
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_input")
+pub fn input(handle: u64, now: u64, data: [u8]) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        let status = p[0].advance(now)
+        if status < 0 { status } else { p[0].input(data) }
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_stat")
+pub fn stat(handle: u64, index: u32) -> u64 {
+    std.hot.try_with_box<Box<Peer>, u64>(handle) { state => state.view().stat(index) } ?? std.u64.MAX
+}
+
+@export("fibrin_next")
+pub fn next(handle: u64) -> u64 {
+    std.hot.try_with_box<Box<Peer>, u64>(handle) { state => state.view().next() } ?? std.u64.MAX
+}
+
+priv fn drain(mut p: Peer, kind: u8, mut dst: [u8]) -> i32 {
+    if kind == 0 { return p.poll(mut dst) }
+    if kind == 1 { return p.event(mut dst) }
+    BAD
+}
+
+@export("fibrin_poll")
+pub fn poll(handle: u64, now: u64, kind: u8, mut dst: [u8]) -> i32 {
+    let .Some(state) = std.hot.try_box_take<Box<Peer>>(handle) else { return INVALID_HANDLE }
+    let p = state.view_of_mut()
+    let status = p[0].advance(now)
+    let result = if status < 0 { status } else { drain(mut p[0], kind, mut dst) }
+    if std.hot.try_box_put(handle, move state) is .Some(_) { return INVALID_HANDLE }
+    result
+}
+
+priv fn ingest(mut p: Peer, data: [u8], incoming: bool, mut at: u64) -> i32 {
+    if data.len() > 1048576 { return LARGE }
+    while at < data.len() {
+        let start = at + if incoming { 2 } else { 20 }
+        if start > data.len() { return BAD }
+        let offset = if incoming { at } else { at + 2 }
+        let end = start + std.bytes.load_u16_le(data, offset).to_u64()
+        if end > data.len() { return BAD }
+        let status = if incoming {
+            p.input(data[start..end])
+        } else {
+            p.send(read_event(data[at..]), data[start..end])
+        }
+        if status < 0 { return status }
+        at = end
+    }
+    1
+}
+
+@export("fibrin_send_batch")
+pub fn send_batch(handle: u64, now: u64, data: [u8]) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        let status = p[0].advance(now)
+        if status > 0 {
+            let at: u64 = 0
+            status = ingest(mut p[0], data, false, mut at)
+            if at != 0 || status > 0 { status = at.to_i32() }
+        }
+        status
+    } ?? INVALID_HANDLE
+}
+
+priv fn drain_batch(mut p: Peer, kind: u8, mut dst: [u8], mut at: u64) -> i32 {
+    if dst.len() > 1048576 { return LARGE }
+    if dst.is_empty() { return 1 }
+    while true {
+        let start = std.num.min(at + 2, dst.len())
+        let n = drain(mut p, kind, mut dst[start..])
+        if n == 0 { return 1 }
+        if n < 0 { return n }
+        std.bytes.store_u16_le_slice(mut dst, at, n.to_u16())
+        at += 2 + n.to_u64()
+    }
+    1
+}
+
+@export("fibrin_poll_batch")
+pub fn poll_batch(handle: u64, now: u64, kind: u8, mut dst: [u8]) -> i32 {
+    let .Some(state) = std.hot.try_box_take<Box<Peer>>(handle) else { return INVALID_HANDLE }
+    let p = state.view_of_mut()
+    let status = p[0].advance(now)
+    let at: u64 = 0
+    if status > 0 { status = drain_batch(mut p[0], kind, mut dst, mut at) }
+    if std.hot.try_box_put(handle, move state) is .Some(_) { return INVALID_HANDLE }
+    if status < 0 && at == 0 { status } else { at.to_i32() }
+}
+
+// The event buffer is normally filled after the wire buffer. An immediate
+// event is safe only when this one input cannot trigger a short wire write.
+// Leave room for an extended ACK and exclude trailers that can wake retries.
+priv fn immediate_event(p: Peer, wire: [u8]) -> bool {
+    if !p.acks.is_empty() || p.search.testing || p.path.active || !p.refreshes.is_empty() { return false }
+    if p.tx_count == 0 { return true }
+    if (wire[0] & 128) != 0 { return p.next() > p.now }
+    let kind = wire[3] & 7
+    (kind == ORDERED || kind == RAW) && (wire[3] & 128) == 0 && p.next() > p.now
+}
+
+// One handle lease and clock update for an entire service pass
+@export("fibrin_step")
+pub fn step(handle: u64, now: u64, incoming: [u8], offers: [u8], mut wire: [u8], mut events: [u8], mut result: [u64]) -> i32 {
+    if result.len() != 5 { return BAD }
+    for i in 0..4 { result[i] = 0 }
+    result[4] = std.u64.MAX
+    if incoming.len() > 1048576 || offers.len() > 1048576 || wire.len() > 1048576 || events.len() > 1048576 {
+        return LARGE
+    }
+    let .Some(state) = std.hot.try_box_take<Box<Peer>>(handle) else { return INVALID_HANDLE }
+    let p = state.view_of_mut()
+    let status = p[0].advance(now)
+    if status > 0 && !incoming.is_empty() {
+        if offers.is_empty() && events.len() >= 22 && wire.len() >= 27 && incoming.len() >= 12 &&
+            std.bytes.load_u16_le(incoming, 0).to_u64() == incoming.len() - 2 && immediate_event(p[0], incoming[2..]) {
+            status = p[0].input_event(incoming[2..], mut events[2..])
+            if status > 0 { result[0] = incoming.len() }
+            if status > 1 {
+                std.bytes.store_u16_le_slice(mut events, 0, status.to_u16())
+                result[3] = 2 + status.to_u64()
+                status = 1
+            }
+        } else {
+            status = ingest(mut p[0], incoming, true, mut result[0])
+        }
+    }
+    if status > 0 && !offers.is_empty() {
+        if offers.len() >= 20 && offers[0] == RAW && wire.len() >= 12 &&
+            std.bytes.load_u16_le(offers, 2).to_u64() == offers.len() - 20 {
+            let m = read_event(offers)
+            if m.valid() && m.seq == 0 {
+                let n = p[0].try_raw(m.flow, offers[20..], mut wire[2..])
+                if n > 0 {
+                    std.bytes.store_u16_le_slice(mut wire, 0, n.to_u16())
+                    result[1] = offers.len()
+                    result[2] = n.to_u64() + 2
+                }
+            }
+        }
+        if result[1] == 0 { status = ingest(mut p[0], offers, false, mut result[1]) }
+    }
+    if status > 0 && !wire.is_empty() && (p[0].tx_count != 0 || !p[0].acks.is_empty() ||
+        p[0].search.testing || !p[0].refreshes.is_empty()) {
+        status = drain_batch(mut p[0], 0, mut wire, mut result[2])
+    }
+    if status > 0 && p[0].rx_count != 0 && !events.is_empty() {
+        status = drain_batch(mut p[0], 1, mut events, mut result[3])
+    }
+    result[4] = p[0].next()
+    if std.hot.try_box_put(handle, move state) is .Some(_) { return INVALID_HANDLE }
+    status
+}
+
+@export("fibrin_offer")
+pub fn write_offer(session: u64, role: u8, supported: u16, required: u16, limit: u16, mut output: [u8]) -> i32 {
+    offer(session, role, Profile { supported, required, limit }, mut output)
+}
+
+@export("fibrin_negotiate")
+pub fn negotiate(handle: u64, local: [u8], remote: [u8]) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].negotiate(local, remote)
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_configure")
+pub fn configure(handle: u64, flow: u8, priority: u8, ttl: u16) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].configure(flow, priority, ttl)
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_budget")
+pub fn budget(handle: u64, bytes_per_second: u64, overhead: u16) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].budget(bytes_per_second, overhead)
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_ceiling")
+pub fn path_ceiling(link_mtu: u32, ip: u8, protection: u16, relay: u16) -> i32 {
+    ceiling(link_mtu, ip, protection, relay)
+}
+
+@export("fibrin_reprobe")
+pub fn reprobe(handle: u64) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].reprobe()
+    } ?? INVALID_HANDLE
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

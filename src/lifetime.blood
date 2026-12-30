@@ -1,0 +1,130 @@
+namespace fibrin
+
+pub const STOP_LOCAL: u8 = 1
+pub const STOP_COUNTER: u8 = 2
+pub const STOP_RETRIES: u8 = 3
+pub const STOP_SEND_TIMEOUT: u8 = 4
+pub const STOP_RECEIVE_TIMEOUT: u8 = 5
+pub const STOP_PATH: u8 = 6
+
+priv const RELIABLE_AGE: u64 = 10000
+priv const EPHEMERAL_AGE: u64 = 250
+priv const TRACKING_LIMIT: u64 = 256
+
+// A tracking id belongs to the caller and never enters a datagram
+@derive(Copy)
+pub struct Receipt {
+    id: u64
+    sequence: u64
+    mode: u8
+    flow: u8
+    attempts: u64
+    reason: u8
+}
+
+priv fn receipt_for(s: Slot, reason: u8) -> Receipt {
+    Receipt { id: s.id, sequence: s.msg.seq, mode: s.msg.mode, flow: s.msg.flow, attempts: s.tries, reason }
+}
+
+priv fn trackable(p: Peer, id: u64) -> i32 {
+    if p.tracked >= TRACKING_LIMIT { return BLOCK }
+    for s in p.tx {
+        if s.live && s.id == id { return BAD }
+    }
+    for outcome in p.outcomes {
+        if outcome.id == id { return BAD }
+    }
+    1
+}
+
+pub fn Peer.receipt(mut p: Peer) -> Option<Receipt> {
+    if p.outcomes.is_empty() { return .None }
+    p.tracked -= 1
+    p.outcomes.try_remove(0)
+}
+
+// Terminal results survive until the host drains them, including after a timeout
+priv fn stop_peer(mut p: Peer, reason: u8) -> i32 {
+    if !p.closed {
+        p.closed = true
+        p.reason = reason
+        for s in p.tx {
+            if s.live && s.id != 0 && s.stride == 0 { p.outcomes.push(receipt_for(s, reason)) }
+        }
+        for f in 0..8u64 {
+            let t = p.lanes[f].split
+            if t.remaining > 0 && t.id != 0 { p.outcomes.push(transfer_result(t, f.to_u8(), reason)) }
+        }
+    }
+    CLOSED
+}
+
+pub fn Peer.finish(mut p: Peer) -> u64 {
+    let _ = stop_peer(mut p, STOP_LOCAL)
+    p.pending()
+}
+
+priv fn accept_rx(mut p: Peer, m: Message, replacing: bool) {
+    // An insertion after a dequeue can reuse a hole ahead of older events.
+    if p.rx_count == 0 { p.rx_front = 0 }
+    else if replacing || p.rx_front != 0 { p.rx_front = std.u64.MAX }
+    if !replacing { p.rx_count += 1 }
+    let age = lifetime(p, m)
+    p.rx_expiry = std.num.min(p.rx_expiry, p.now + age)
+}
+
+priv fn expire_peer(mut p: Peer) -> i32 {
+    if p.now >= p.rx_expiry {
+        p.rx_expiry = std.u64.MAX
+        for i in 0..p.rx.len() {
+            if !p.rx[i].live { continue }
+            let reliable = p.rx[i].msg.mode <= UNORDERED
+            let end = p.rx[i].born + lifetime(p, p.rx[i].msg)
+            if p.now >= end {
+                if reliable { return stop_peer(mut p, STOP_RECEIVE_TIMEOUT) }
+                p.rx[i].live = false
+                p.rx_count -= 1
+                p.rx_front = std.u64.MAX
+                p.expired += 1
+            } else {
+                p.rx_expiry = std.num.min(p.rx_expiry, end)
+            }
+        }
+    }
+    if p.now >= p.tx_expiry {
+        p.tx_expiry = std.u64.MAX
+        for i in 0..p.tx.len() {
+            if !p.tx[i].live { continue }
+            let reliable = p.tx[i].msg.mode <= UNORDERED
+            let end = p.tx[i].born + lifetime(p, p.tx[i].msg)
+            if p.now >= end {
+                if reliable { return stop_peer(mut p, STOP_SEND_TIMEOUT) }
+                p.tx[i].live = false
+                p.tx_count -= 1
+                p.tx_free = std.num.min(p.tx_free, i)
+                p.expired += 1
+            } else {
+                p.tx_expiry = std.num.min(p.tx_expiry, end)
+            }
+        }
+    }
+    1
+}
+
+// Drop only empty caches. Sequence floors and generation history survive trimming
+pub fn Peer.trim(mut p: Peer) {
+    p.pool = []
+    if p.path.history.is_empty() { p.path.history = [] }
+    if p.rx_count == 0 { p.rx = [] }
+    if p.acks.is_empty() { p.acks = [] }
+    if p.refreshes.is_empty() { p.refreshes = [] }
+    if p.tracked == 0 { p.outcomes = [] }
+    for s in p.tx {
+        if s.live { return }
+    }
+    p.tx = []
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

@@ -1,0 +1,97 @@
+namespace fibrin
+
+pub const DISCOVERY: u16 = 32
+priv const PROBE: u8 = 128
+
+priv struct Search {
+    testing: bool = false
+    candidate: u64 = 0
+    due: u64 = std.u64.MAX
+    outstanding: u64 = 0
+    attempts: u64 = 0
+    probes: u64 = 0
+    verified: u64 = 0
+    large_losses: u64 = 0
+    suspect: bool = false
+}
+
+// The UDP cap includes the security record and any outer relay data
+pub fn ceiling(link_mtu: u32, ip: u8, protection: u16, relay: u16) -> i32 {
+    if ip != 4 && ip != 6 { return BAD }
+    let headers: u64 = if ip == 4 { 28 } else { 48 }
+    if link_mtu.to_u64() <= headers { return BAD }
+    let udp = std.num.min(1200, link_mtu.to_u64() - headers)
+    let extra = protection.to_u64() + relay.to_u64()
+    if extra + 256 > udp { return LARGE }
+    (udp - extra).to_i32()
+}
+
+priv fn start_search(mut p: Peer) {
+    p.search.testing = true
+    p.search.candidate = p.receive_limit
+    p.path.window = std.num.max(p.path.window, 2 * (p.receive_limit + p.path.overhead))
+    p.search.due = p.now
+    p.search.outstanding = 0
+    p.search.attempts = 0
+    p.search.suspect = false
+    p.search.large_losses = 0
+    p.path.hold = 0
+}
+
+pub fn Peer.reprobe(mut p: Peer) -> i32 {
+    if p.closed { return CLOSED }
+    if (p.features & DISCOVERY) == 0 { return INCOMPATIBLE }
+    if p.search.testing || p.path.inflight != 0 { return BLOCK }
+    for s in p.tx {
+        if s.live { return BLOCK }
+    }
+    start_search(mut p)
+    1
+}
+
+priv fn search_feedback(mut p: Peer, first: u64, last: u64) {
+    if !p.search.testing || p.search.outstanding < first || p.search.outstanding > last { return }
+    p.limit = p.search.candidate
+    p.search.testing = false
+    p.search.verified = p.limit
+    p.search.due = std.u64.MAX
+    p.search.outstanding = 0
+    p.path.window = std.num.min(p.path.window, 10 * (p.limit + p.path.overhead))
+    p.path.hold = 0
+}
+
+priv fn probe_input(p: Peer, frame: Frame, data: [u8]) -> i32 {
+    if (p.features & DISCOVERY) == 0 || frame.msg.flow != 0 || frame.first != 0 ||
+        frame.msg.seq != frame.packet || frame.end < 256 { return BAD }
+    for b in data[1..] { if b != 0 { return BAD } }
+    1
+}
+
+priv fn probe_send(mut p: Peer, mut dst: [u8]) -> i32 {
+    if p.now < p.search.due { return 0 }
+    let reduce = p.search.attempts >= 2
+    if reduce && p.search.candidate == 256 { return stop_peer(mut p, STOP_PATH) }
+    let n = if reduce { std.num.max(256, p.search.candidate * 3 / 4) } else { p.search.candidate }
+    if dst.len() < n { return SHORT }
+    if p.packet == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
+    if !paced(mut p, n, false, true) { return 0 }
+    p.packet += 1
+    let m = Message { mode: PART, seq: p.packet }
+    let prefix = write_prefix(mut dst, p.session, p.packet, m)
+    std.bytes.store_u16_le_slice(mut dst, prefix - 2, (n - prefix).to_u16())
+    dst[prefix] = PROBE
+    for i in prefix + 1..n { dst[i] = 0 }
+    // Keep the previous packet and size together until a complete probe is emitted
+    p.search.candidate = n
+    if reduce { p.search.attempts = 0 }
+    p.search.probes += 1
+    p.search.attempts += 1
+    p.search.outstanding = p.packet
+    p.search.due = p.now + std.num.clamp(2 * p.path.rtt, 250, 2000)
+    p.burst += 1
+    n.to_i32()
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/

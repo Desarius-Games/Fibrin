@@ -1,0 +1,139 @@
+namespace fibrin
+
+pub const FRAGMENTS: u16 = 8
+priv const PART: u8 = 7
+priv const PART_BYTES: u64 = 7
+priv const MAX_MESSAGE: u64 = 65515
+
+// One active segmented send and receive per flow, with one receipt for the whole message
+@derive(Copy)
+priv struct Transfer {
+    remaining: u64 = 0
+    id: u64 = 0
+    mode: u8 = 0
+    seq: u64 = 0
+    attempts: u64 = 0
+}
+
+priv fn transfer_result(t: Transfer, flow: u8, reason: u8) -> Receipt {
+    Receipt { id: t.id, sequence: t.seq, mode: t.mode, flow, attempts: t.attempts, reason }
+}
+
+pub fn Peer.reliable_limit(p: Peer) -> u64 {
+    if (p.features & FRAGMENTS) == 0 { return p.maximum() }
+    std.num.min(MAX_MESSAGE, p.maximum() * 127)
+}
+
+// Validate the entire reservation before assigning the message sequence
+priv fn can_split(p: Peer, f: u64, count: u64) -> bool {
+    if p.lanes[f].split.remaining > 0 { return false }
+    let used = count
+    let lane = count
+    for s in p.tx {
+        if !s.live { continue }
+        used += 1
+        if s.msg.flow.to_u64() == f { lane += 1 }
+    }
+    if !full_admission(p, f.to_u8()) { return used <= 248 && lane <= 127 }
+    used <= 256 && lane <= 128
+}
+
+priv fn split_send(mut p: Peer, msg: Message, id: u64, data: [u8]) {
+    let stride = p.maximum()
+    let count = (data.len() + stride - 1) / stride
+    p.lanes[msg.flow.to_u64()].split = Transfer { id, remaining: count, mode: msg.mode, seq: msg.seq }
+    p.splits += 1
+    p.tx_count += count
+    let header: [u8; 7] = [0; 7]
+    header[0] = msg.mode
+    std.bytes.store_u16_le_slice(mut header, 1, data.len().to_u16())
+    std.bytes.store_u16_le_slice(mut header, 5, stride.to_u16())
+    let index: u64 = 0
+    for i in 0..count {
+        let start = i * stride
+        let end = std.num.min(start + stride, data.len())
+        std.bytes.store_u16_le_slice(mut header, 3, start.to_u16())
+        while index < p.tx.len() && p.tx[index].live { index += 1 }
+        p.serial += 1
+        put(mut p.tx, index, msg, header, p.serial, p.now)
+        p.tx[index].data.push_bytes(data[start..end])
+        p.tx[index].stride = stride
+        p.tx[index].id = id
+        index += 1
+    }
+    p.tx_free = index
+    p.tx_expiry = std.num.min(p.tx_expiry, p.now + RELIABLE_AGE)
+}
+
+priv fn take_segment(mut p: Peer, index: u64, total: u64, stride: u64, offset: u64, data: [u8]) -> i32 {
+    if p.rx[index].stride != stride || p.rx[index].data.len() != total { return BAD }
+    let part = offset / stride
+    let word = part / 64
+    let bit = 1u64 << (part % 64)
+    if (p.rx[index].mask[word] & bit) != 0 {
+        if !data.eq(p.rx[index].data[offset..offset + data.len()]) { return BAD }
+        p.duplicates += 1
+        return 1
+    }
+    let target = p.rx[index].data.slice_mut(offset, offset + data.len())
+    let _ = std.slice.copy_from(mut target, data)
+    p.rx[index].mask[word] = p.rx[index].mask[word] | bit
+    p.rx[index].missing -= 1
+    if p.rx[index].missing == 0 {
+        let m = p.rx[index].msg
+        if m.mode == UNORDERED { lane_mark(mut p.lanes[m.flow.to_u64()], m.seq) }
+        p.assembled += 1
+    }
+    1
+}
+
+priv fn receive_part(mut p: Peer, frame: Message, data: [u8]) -> i32 {
+    if (p.features & FRAGMENTS) == 0 || data.len() <= PART_BYTES ||
+        (data[0] != ORDERED && data[0] != UNORDERED) { return BAD }
+    let total = std.bytes.load_u16_le(data, 1).to_u64()
+    let offset = std.bytes.load_u16_le(data, 3).to_u64()
+    let stride = std.bytes.load_u16_le(data, 5).to_u64()
+    if stride < 218 || stride > receive_maximum(p) || total <= stride ||
+        total > std.num.min(MAX_MESSAGE, stride * 127) || offset >= total ||
+        offset % stride != 0 || data.len() - PART_BYTES != std.num.min(stride, total - offset) { return BAD }
+    let m = Message { mode: data[0], flow: frame.flow, seq: frame.seq }
+    let f = m.flow.to_u64()
+    let floor = if m.mode == ORDERED { p.lanes[f].delivered } else { p.lanes[f].floor }
+    // Test the sequence window before indexing the circular set of received ids
+    if m.seq > floor && m.seq - floor > 256 { return BLOCK }
+    if m.seq <= floor || (m.mode == UNORDERED && lane_has(p.lanes[f], m.seq)) {
+        p.duplicates += 1
+        return 1
+    }
+    for i in 0..p.rx.len() {
+        let old = p.rx[i].msg
+        if p.rx[i].live && m.flow == old.flow && m.mode == old.mode && m.seq == old.seq {
+            return take_segment(mut p, i, total, stride, offset, data[PART_BYTES..])
+        }
+    }
+    if p.lanes[f].joining { return BLOCK }
+    let index = vacant(p.rx, m, m.seq - floor == 1)
+    if index == std.u64.MAX { return BLOCK }
+    if p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
+    p.serial += 1
+    put(mut p.rx, index, m, b"", p.serial, p.now)
+    if p.pool.try_pop() is .Some(storage) { p.rx[index].data = move storage }
+    p.rx[index].data.clear()
+    let _ = p.rx[index].data.write_zeroed_u8(total) { mut dst => dst.len() }
+    p.rx[index].stride = stride
+    p.rx[index].mask = [0; 2]
+    p.rx[index].missing = (total + stride - 1) / stride
+    p.lanes[f].joining = true
+    accept_rx(mut p, m, false)
+    take_segment(mut p, index, total, stride, offset, data[PART_BYTES..])
+}
+
+priv fn recycle_join(mut p: Peer, i: u64) {
+    p.lanes[p.rx[i].msg.flow.to_u64()].joining = false
+    let storage = std.mem.replace(mut p.rx[i].data, Vec.new<u8>())
+    p.pool.push(move storage)
+}
+
+// SPDX-License-Identifier: MPL-2.0
+// Alternative commercial terms are available from Desarius Games S.R.L.
+// https://desarius.games/licensing/
