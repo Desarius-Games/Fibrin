@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="pt-PT" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0b0c">
+<title>Fibrin · Transporte UDP para jogos em tempo real · Desarius Games</title>
+<meta name="description" content="Na Desarius Games criámos o Fibrin para que perder uma atualização de posição não atrase uma ordem de combate noutro fluxo. O jogo decide o que deve chegar por ordem e o que pode ser substituído por dados mais recentes.">
+<link rel="alternate" hreflang="it" href="it.html">
+<link rel="alternate" hreflang="en" href="index.html">
+<link rel="alternate" hreflang="de" href="de.html">
+<link rel="alternate" hreflang="fr" href="fr.html">
+<link rel="alternate" hreflang="es-ES" href="es-ES.html">
+<link rel="alternate" hreflang="zh-Hans" href="zh-Hans.html">
+<link rel="alternate" hreflang="ja" href="ja.html">
+<link rel="alternate" hreflang="ru" href="ru.html">
+<link rel="alternate" hreflang="uk" href="uk.html">
+<link rel="alternate" hreflang="pt-PT" href="pt-PT.html">
+<link rel="alternate" hreflang="hi" href="hi.html">
+<link rel="alternate" hreflang="ko" href="ko.html">
+<link rel="alternate" hreflang="mn" href="mn.html">
+<link rel="alternate" hreflang="ar" href="ar.html">
+<link rel="alternate" hreflang="th" href="th.html">
+<link rel="alternate" hreflang="pl" href="pl.html">
+<link rel="alternate" hreflang="da" href="da.html">
+<link rel="alternate" hreflang="nl" href="nl.html">
+<link rel="alternate" hreflang="fi" href="fi.html">
+<link rel="alternate" hreflang="nb" href="nb.html">
+<link rel="alternate" hreflang="sv" href="sv.html">
+<link rel="alternate" hreflang="hu" href="hu.html">
+<link rel="alternate" hreflang="cs" href="cs.html">
+<link rel="alternate" hreflang="ro" href="ro.html">
+<link rel="alternate" hreflang="tr" href="tr.html">
+<link rel="alternate" hreflang="pt-BR" href="pt-BR.html">
+<link rel="alternate" hreflang="bg" href="bg.html">
+<link rel="alternate" hreflang="el" href="el.html">
+<link rel="alternate" hreflang="vi" href="vi.html">
+<link rel="alternate" hreflang="es-419" href="es-419.html">
+<link rel="alternate" hreflang="id" href="id.html">
+<link rel="alternate" hreflang="ms" href="ms.html">
+<link rel="alternate" hreflang="zh-Hant" href="zh-Hant.html">
+<link rel="alternate" hreflang="x-default" href="index.html">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body id="top">
+<header>
+<a class="brand" href="https://desarius.games/" dir="ltr">Desarius Games <span>↗</span></a>
+<nav><a href="#benchmarks">Desempenho</a><a href="#network">Rede</a><a href="#build">Compilar</a><a href="#license">Licenças</a></nav>
+<details id="languages"><summary><span class="sr">Idioma </span>Português (Portugal) <span>⌄</span></summary>
+<div><a href="it.html" lang="it" hreflang="it" dir="auto">Italiano</a>
+<a href="index.html" lang="en" hreflang="en" dir="auto">English</a>
+<a href="de.html" lang="de" hreflang="de" dir="auto">Deutsch</a>
+<a href="fr.html" lang="fr" hreflang="fr" dir="auto">Français</a>
+<a href="es-ES.html" lang="es-ES" hreflang="es-ES" dir="auto">Español (España)</a>
+<a href="zh-Hans.html" lang="zh-Hans" hreflang="zh-Hans" dir="auto">简体中文</a>
+<a href="ja.html" lang="ja" hreflang="ja" dir="auto">日本語</a>
+<a href="ru.html" lang="ru" hreflang="ru" dir="auto">Русский</a>
+<a href="uk.html" lang="uk" hreflang="uk" dir="auto">Українська</a>
+<a href="pt-PT.html" lang="pt-PT" hreflang="pt-PT" dir="auto" aria-current="page">Português (Portugal)</a>
+<a href="hi.html" lang="hi" hreflang="hi" dir="auto">हिन्दी</a>
+<a href="ko.html" lang="ko" hreflang="ko" dir="auto">한국어</a>
+<a href="mn.html" lang="mn" hreflang="mn" dir="auto">Монгол</a>
+<a href="ar.html" lang="ar" hreflang="ar" dir="auto">العربية</a>
+<a href="th.html" lang="th" hreflang="th" dir="auto">ไทย</a>
+<a href="pl.html" lang="pl" hreflang="pl" dir="auto">Polski</a>
+<a href="da.html" lang="da" hreflang="da" dir="auto">Dansk</a>
+<a href="nl.html" lang="nl" hreflang="nl" dir="auto">Nederlands</a>
+<a href="fi.html" lang="fi" hreflang="fi" dir="auto">Suomi</a>
+<a href="nb.html" lang="nb" hreflang="nb" dir="auto">Norsk bokmål</a>
+<a href="sv.html" lang="sv" hreflang="sv" dir="auto">Svenska</a>
+<a href="hu.html" lang="hu" hreflang="hu" dir="auto">Magyar</a>
+<a href="cs.html" lang="cs" hreflang="cs" dir="auto">Čeština</a>
+<a href="ro.html" lang="ro" hreflang="ro" dir="auto">Română</a>
+<a href="tr.html" lang="tr" hreflang="tr" dir="auto">Türkçe</a>
+<a href="pt-BR.html" lang="pt-BR" hreflang="pt-BR" dir="auto">Português (Brasil)</a>
+<a href="bg.html" lang="bg" hreflang="bg" dir="auto">Български</a>
+<a href="el.html" lang="el" hreflang="el" dir="auto">Ελληνικά</a>
+<a href="vi.html" lang="vi" hreflang="vi" dir="auto">Tiếng Việt</a>
+<a href="es-419.html" lang="es-419" hreflang="es-419" dir="auto">Español (Latinoamérica)</a>
+<a href="id.html" lang="id" hreflang="id" dir="auto">Bahasa Indonesia</a>
+<a href="ms.html" lang="ms" hreflang="ms" dir="auto">Bahasa Melayu</a>
+<a href="zh-Hant.html" lang="zh-Hant" hreflang="zh-Hant" dir="auto">繁體中文</a></div></details>
+</header>
+<main>
+<section class="hero">
+<div>
+<h1><span class="sr">Fibrin</span><svg aria-hidden="true" viewBox="0 0 253 54" fill="currentColor">
+<path d="M0 5H48L41 15H0ZM0 22H37L30 32H0ZM0 39H26L19 49H0Z"/>
+<path fill-rule="evenodd" d="M64 2H91V12H76V23H89V33H76V52H64Z M95 2H107V52H95Z M112 2H130Q143 2 143 14V18Q143 24 137 26Q144 28 144 36V40Q144 52 131 52H112ZM124 11V22H128Q132 22 132 18V15Q132 11 128 11ZM124 31V43H128Q132 43 132 39V35Q132 31 128 31ZM149 2H167Q180 2 180 15V20Q180 28 174 30L182 52H169L163 33H161V52H149ZM161 11V24H165Q169 24 169 19V15Q169 11 165 11ZM186 2H198V52H186Z M203 2H216L226 29V2H237V52H225L214 24V52H203Z"/>
+</svg></h1>
+<p class="subtitle"><mark>Transporte UDP para jogos em tempo real</mark></p>
+<p>Na Desarius Games criámos o Fibrin para que perder uma atualização de posição não atrase uma ordem de combate noutro fluxo. O jogo decide o que deve chegar por ordem e o que pode ser substituído por dados mais recentes.</p>
+<div class="versions" dir="ltr"><b>v0.3.6 · RC</b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
+<div class="shell"><pre dir="ltr"><code>git clone https://github.com/Desarius-Games/Fibrin.git</code></pre><button type="button" class="copy" data-copied="Copiado" aria-live="polite" hidden>Copiar</button></div>
+<div class="actions"><a href="https://github.com/Desarius-Games/Fibrin" class="primary">GitHub ↗</a><a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md">README ↗</a><a href="#license">MPL 2.0 ↘</a></div>
+</div>
+<img alt="" src="fibers.svg" width="510" height="320">
+</section>
+<section class="block" id="benchmarks">
+<div><h2>Desempenho</h2><p>Tempo de CPU por mensagem ordenada de 64 bytes em memória. O KCP C ganha numa mensagem isolada. O Fibrin guarda a próxima posição pronta e evita pesquisas repetidas em lotes grandes.</p><p class="note">Quanto menor, melhor. As medianas locais não preveem a latência na Internet.</p></div>
+<div>
+<div class="index"><b>01</b> Núcleo <span dir="ltr">64 B · ns</span></div>
+<table class="micro" dir="ltr" aria-label="Núcleo · ns">
+<thead><tr><th scope="col" dir="auto">Lote</th><td aria-hidden="true"></td><th scope="col">Fibrin</th><th scope="col">KCP C</th></tr></thead>
+<tbody><tr><th scope="row">1</th><td class="plot" aria-hidden="true"><i style="--v:96.332%"></i><i style="--v:49.706%"></i></td><td>240,83</td><td>124,27</td></tr><tr><th scope="row">4</th><td class="plot" aria-hidden="true"><i style="--v:42.066%"></i><i style="--v:32.422%"></i></td><td>105,16</td><td>81,05</td></tr><tr><th scope="row">8</th><td class="plot" aria-hidden="true"><i style="--v:30.148%"></i><i style="--v:30.160%"></i></td><td>75,37</td><td>75,40</td></tr><tr><th scope="row">16</th><td class="plot" aria-hidden="true"><i style="--v:24.444%"></i><i style="--v:29.638%"></i></td><td>61,11</td><td>74,10</td></tr><tr><th scope="row">32</th><td class="plot" aria-hidden="true"><i style="--v:23.270%"></i><i style="--v:29.071%"></i></td><td>58,18</td><td>72,68</td></tr><tr><th scope="row">64</th><td class="plot" aria-hidden="true"><i style="--v:23.042%"></i><i style="--v:28.450%"></i></td><td>57,61</td><td>71,12</td></tr></tbody>
+</table>
+<div class="footnote" dir="ltr">10 × 480 000 · RTT 60 ms · MTU 1200 · <a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md#benchmarks">README ↗</a></div>
+<div class="links" dir="ltr">CSV <a href="micro-036.csv" download>0.3.6 ↓</a> <a href="micro-035.csv" download>0.3.5 ↓</a> <a href="packets.csv" download>IPv4 ↓</a> <a href="raw-036.csv" download>RAW 0.3.6 ↓</a> <a href="raw-035.csv" download>RAW 0.3.5 ↓</a></div>
+</div>
+</section>
+<section class="block" id="room">
+<div><h2>Sala · 64</h2><p>Um anfitrião e 63 convidados por UDP local. Comparamos servidores completos. Só uma mensagem em dezasseis exige entrega fiável. O R1 usa KCP C ou KCP2K para esse tráfego.</p>
+<div class="comparison">CPU do servidor · Fibrin + Atrium<br><span dir="ltr"><b>−73,3%</b> vs R1 + KCP C</span><br><span dir="ltr"><b>−77,5%</b> vs R1 + KCP2K</span></div></div>
+<div>
+<div class="index"><b>02</b> Mensagens <span dir="ltr">18 × 30 240 = 544 320</span></div>
+<table class="room" aria-label="Sala">
+<thead><tr><td></td><th scope="col" dir="ltr">Fibrin <wbr>+ Atrium</th><th scope="col" dir="ltr">R1 <wbr>+ KCP C</th><th scope="col" dir="ltr">R1 <wbr>+ KCP2K</th></tr></thead>
+<tbody><tr><th scope="row">CPU do servidor <small>%</small></th><td dir="ltr">0,933</td><td dir="ltr">3,495</td><td dir="ltr">4,151</td></tr><tr><th scope="row">PSS <small>MiB</small></th><td dir="ltr">28,705</td><td dir="ltr">44,004</td><td dir="ltr">49,567</td></tr><tr><th scope="row">Entrega <small>p50 · ms</small></th><td dir="ltr">0,208</td><td dir="ltr">0,207</td><td dir="ltr">0,231</td></tr><tr><th scope="row">Entrega <small>p99 · ms</small></th><td dir="ltr">0,922</td><td dir="ltr">15,136</td><td dir="ltr">15,540</td></tr><tr><th scope="row">Comandos <small>p99 · ms</small></th><td dir="ltr">0,981</td><td dir="ltr">1,043</td><td dir="ltr">1,485</td></tr><tr><th scope="row">Estados <small>p99 · ms</small></th><td dir="ltr">0,723</td><td dir="ltr">0,922</td><td dir="ltr">2,271</td></tr><tr><th scope="row">Ordenadas <small>p99 · ms</small></th><td dir="ltr">0,375</td><td dir="ltr">19,568</td><td dir="ltr">19,895</td></tr><tr><th scope="row">Bytes IP <small>/ Entrega</small></th><td dir="ltr">227,28</td><td dir="ltr">230,25</td><td dir="ltr">230,37</td></tr></tbody>
+</table>
+<div class="footnote" dir="ltr">i9-12900K · WSL2 / Ubuntu 24.04 · 2 s + 15 s · <a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md#benchmarks">README ↗</a></div>
+<div class="links">CSV <a href="room.csv" download>Sala ↓</a> <a href="attempts.csv" download>21 × UDP ↓</a> <a href="profiles.csv" download>11 / 75 ↓</a> <a href="interruption.csv" download>200 ms ↓</a></div>
+</div>
+</section>
+<section class="block" id="network">
+<div><h2>Rede</h2><p>O Aorta processa o convite e escolhe um retransmissor Atrium. O anfitrião aceita os convidados. O Atrium encaminha mensagens Fireball através de uma ligação Fibrin por jogador.</p><p>O Pulse recolhe métricas fora do tráfego do jogo. O jogo trata dos sockets, da autenticação e da cifragem.</p></div>
+<div><div class="index"><b>03</b> Desarius Games <span>UDP</span></div>
+<div class="map" dir="ltr">
+<div>Aorta <span>⤏</span> Atrium <span>⤏</span> Pulse</div>
+<div class="stem">┆</div>
+<div class="route"><strong>Fireball</strong><span>↔</span><mark>Fibrin</mark><span>↔</span><strong>Atrium</strong><span>↔</span><mark>Fibrin</mark><span>↔</span><strong>Fireball</strong></div>
+</div>
+<p>Calcule as ligações previstas. O retransmissor reduz as ligações, mas enviar todas as atualizações a todos pode gerar tráfego quadrático.</p>
+<div class="control"><label for="players">Jogadores</label><input id="players" type="range" min="3" max="64" value="64" disabled><output for="players" id="count">64</output></div>
+<div class="nets" aria-live="polite">
+<figure><svg id="mesh" aria-hidden="true" viewBox="-110 -110 220 220"></svg><figcaption>Malha completa <b id="pairs">2016</b><small dir="ltr">N(N−1)/2</small></figcaption></figure>
+<figure><svg id="relay" aria-hidden="true" viewBox="-110 -110 220 220"></svg><figcaption>Por retransmissor <b id="links">64</b><small dir="ltr">N</small></figcaption></figure>
+</div>
+</div>
+</section>
+<section class="block" id="build">
+<div><h2>Compilar</h2><p dir="ltr">Linux x86-64<br><a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28 ↗</a><br>Clang · C11</p></div>
+<div><div class="index"><b>04</b> Fibrin <span>libfibrin.so · fibrin.h</span></div>
+<div class="shell"><pre dir="ltr"><code>mkdir -p build
+(
+  cd src
+  BLOOD_CPU=generic blood build --offline --release fibrin \
+    --emit cdylib --emit-header ../build/fibrin.h -o ../build/libfibrin.so
+)</code></pre><button type="button" class="copy" data-copied="Copiado" aria-live="polite" hidden>Copiar</button></div>
+<div class="links"><a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md">C · README ↗</a><a href="https://github.com/Desarius-Games/Fibrin/tree/main/src">src/ ↗</a></div>
+</div>
+</section>
+<section class="block" id="license">
+<div><h2>Licenças</h2><p>Aqui só distribuímos o núcleo do Fibrin. Os nossos outros sistemas, SDK e integrações são proprietários e requerem licenças separadas.</p><a href="https://desarius.games/technology/">Desarius Games ↗</a></div>
+<div><div class="index"><b>05</b> MPL 2.0 <span dir="ltr">Desarius Games S.R.L.</span></div>
+<p>A MPL 2.0 permite jogos comerciais. Se distribuir binários, disponibilize aos destinatários o código-fonte abrangido correspondente, incluindo alterações, e indique como obtê-lo. Os ficheiros separados do jogo podem permanecer privados.</p><div class="links"><a href="https://github.com/Desarius-Games/Fibrin/blob/main/LICENSE">MPL 2.0 ↗</a><a href="https://www.mozilla.org/en-US/MPL/2.0/FAQ/">Mozilla FAQ ↗</a></div>
+<p>Precisa de outras condições para as alterações ao Fibrin? Contacte a Desarius Games para um acordo comercial por escrito.</p><div class="links"><a class="primary" href="https://desarius.games/licensing/">Licenças ↗</a><a href="mailto:info@desarius.games?subject=Fibrin">info@desarius.games</a></div>
+</div>
+</section>
+<section class="block" id="next"><h2>Próximos passos</h2><p>Queremos reduzir o custo por mensagem isolada, testar perdas e variações de atraso entre máquinas e publicar comparações reproduzíveis.</p></section>
+</main>
+<footer><a href="https://desarius.games/">Desarius Games S.R.L. ↗</a><a href="https://web.desarius.games/">web.desarius.games ↗</a><a href="#top">Fibrin ↑</a></footer>
+</body>
+</html>

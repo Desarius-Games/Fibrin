@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-Hant" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0b0c">
+<title>Fibrin · 即時遊戲的 UDP 傳輸 · Desarius Games</title>
+<meta name="description" content="我們在 Desarius Games 開發 Fibrin，讓位置更新遺失時，另一條資料流的戰鬥指令仍能及時送達。遊戲決定哪些訊息必須依序抵達，哪些可以用新資料取代。">
+<link rel="alternate" hreflang="it" href="it.html">
+<link rel="alternate" hreflang="en" href="index.html">
+<link rel="alternate" hreflang="de" href="de.html">
+<link rel="alternate" hreflang="fr" href="fr.html">
+<link rel="alternate" hreflang="es-ES" href="es-ES.html">
+<link rel="alternate" hreflang="zh-Hans" href="zh-Hans.html">
+<link rel="alternate" hreflang="ja" href="ja.html">
+<link rel="alternate" hreflang="ru" href="ru.html">
+<link rel="alternate" hreflang="uk" href="uk.html">
+<link rel="alternate" hreflang="pt-PT" href="pt-PT.html">
+<link rel="alternate" hreflang="hi" href="hi.html">
+<link rel="alternate" hreflang="ko" href="ko.html">
+<link rel="alternate" hreflang="mn" href="mn.html">
+<link rel="alternate" hreflang="ar" href="ar.html">
+<link rel="alternate" hreflang="th" href="th.html">
+<link rel="alternate" hreflang="pl" href="pl.html">
+<link rel="alternate" hreflang="da" href="da.html">
+<link rel="alternate" hreflang="nl" href="nl.html">
+<link rel="alternate" hreflang="fi" href="fi.html">
+<link rel="alternate" hreflang="nb" href="nb.html">
+<link rel="alternate" hreflang="sv" href="sv.html">
+<link rel="alternate" hreflang="hu" href="hu.html">
+<link rel="alternate" hreflang="cs" href="cs.html">
+<link rel="alternate" hreflang="ro" href="ro.html">
+<link rel="alternate" hreflang="tr" href="tr.html">
+<link rel="alternate" hreflang="pt-BR" href="pt-BR.html">
+<link rel="alternate" hreflang="bg" href="bg.html">
+<link rel="alternate" hreflang="el" href="el.html">
+<link rel="alternate" hreflang="vi" href="vi.html">
+<link rel="alternate" hreflang="es-419" href="es-419.html">
+<link rel="alternate" hreflang="id" href="id.html">
+<link rel="alternate" hreflang="ms" href="ms.html">
+<link rel="alternate" hreflang="zh-Hant" href="zh-Hant.html">
+<link rel="alternate" hreflang="x-default" href="index.html">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body id="top">
+<header>
+<a class="brand" href="https://desarius.games/" dir="ltr">Desarius Games <span>↗</span></a>
+<nav><a href="#benchmarks">效能測試</a><a href="#network">網路</a><a href="#build">建置</a><a href="#license">授權</a></nav>
+<details id="languages"><summary><span class="sr">語言 </span>繁體中文 <span>⌄</span></summary>
+<div><a href="it.html" lang="it" hreflang="it" dir="auto">Italiano</a>
+<a href="index.html" lang="en" hreflang="en" dir="auto">English</a>
+<a href="de.html" lang="de" hreflang="de" dir="auto">Deutsch</a>
+<a href="fr.html" lang="fr" hreflang="fr" dir="auto">Français</a>
+<a href="es-ES.html" lang="es-ES" hreflang="es-ES" dir="auto">Español (España)</a>
+<a href="zh-Hans.html" lang="zh-Hans" hreflang="zh-Hans" dir="auto">简体中文</a>
+<a href="ja.html" lang="ja" hreflang="ja" dir="auto">日本語</a>
+<a href="ru.html" lang="ru" hreflang="ru" dir="auto">Русский</a>
+<a href="uk.html" lang="uk" hreflang="uk" dir="auto">Українська</a>
+<a href="pt-PT.html" lang="pt-PT" hreflang="pt-PT" dir="auto">Português (Portugal)</a>
+<a href="hi.html" lang="hi" hreflang="hi" dir="auto">हिन्दी</a>
+<a href="ko.html" lang="ko" hreflang="ko" dir="auto">한국어</a>
+<a href="mn.html" lang="mn" hreflang="mn" dir="auto">Монгол</a>
+<a href="ar.html" lang="ar" hreflang="ar" dir="auto">العربية</a>
+<a href="th.html" lang="th" hreflang="th" dir="auto">ไทย</a>
+<a href="pl.html" lang="pl" hreflang="pl" dir="auto">Polski</a>
+<a href="da.html" lang="da" hreflang="da" dir="auto">Dansk</a>
+<a href="nl.html" lang="nl" hreflang="nl" dir="auto">Nederlands</a>
+<a href="fi.html" lang="fi" hreflang="fi" dir="auto">Suomi</a>
+<a href="nb.html" lang="nb" hreflang="nb" dir="auto">Norsk bokmål</a>
+<a href="sv.html" lang="sv" hreflang="sv" dir="auto">Svenska</a>
+<a href="hu.html" lang="hu" hreflang="hu" dir="auto">Magyar</a>
+<a href="cs.html" lang="cs" hreflang="cs" dir="auto">Čeština</a>
+<a href="ro.html" lang="ro" hreflang="ro" dir="auto">Română</a>
+<a href="tr.html" lang="tr" hreflang="tr" dir="auto">Türkçe</a>
+<a href="pt-BR.html" lang="pt-BR" hreflang="pt-BR" dir="auto">Português (Brasil)</a>
+<a href="bg.html" lang="bg" hreflang="bg" dir="auto">Български</a>
+<a href="el.html" lang="el" hreflang="el" dir="auto">Ελληνικά</a>
+<a href="vi.html" lang="vi" hreflang="vi" dir="auto">Tiếng Việt</a>
+<a href="es-419.html" lang="es-419" hreflang="es-419" dir="auto">Español (Latinoamérica)</a>
+<a href="id.html" lang="id" hreflang="id" dir="auto">Bahasa Indonesia</a>
+<a href="ms.html" lang="ms" hreflang="ms" dir="auto">Bahasa Melayu</a>
+<a href="zh-Hant.html" lang="zh-Hant" hreflang="zh-Hant" dir="auto" aria-current="page">繁體中文</a></div></details>
+</header>
+<main>
+<section class="hero">
+<div>
+<h1><span class="sr">Fibrin</span><svg aria-hidden="true" viewBox="0 0 253 54" fill="currentColor">
+<path d="M0 5H48L41 15H0ZM0 22H37L30 32H0ZM0 39H26L19 49H0Z"/>
+<path fill-rule="evenodd" d="M64 2H91V12H76V23H89V33H76V52H64Z M95 2H107V52H95Z M112 2H130Q143 2 143 14V18Q143 24 137 26Q144 28 144 36V40Q144 52 131 52H112ZM124 11V22H128Q132 22 132 18V15Q132 11 128 11ZM124 31V43H128Q132 43 132 39V35Q132 31 128 31ZM149 2H167Q180 2 180 15V20Q180 28 174 30L182 52H169L163 33H161V52H149ZM161 11V24H165Q169 24 169 19V15Q169 11 165 11ZM186 2H198V52H186Z M203 2H216L226 29V2H237V52H225L214 24V52H203Z"/>
+</svg></h1>
+<p class="subtitle"><mark>即時遊戲的 UDP 傳輸</mark></p>
+<p>我們在 Desarius Games 開發 Fibrin，讓位置更新遺失時，另一條資料流的戰鬥指令仍能及時送達。遊戲決定哪些訊息必須依序抵達，哪些可以用新資料取代。</p>
+<div class="versions" dir="ltr"><b>v0.3.6 · RC</b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
+<div class="shell"><pre dir="ltr"><code>git clone https://github.com/Desarius-Games/Fibrin.git</code></pre><button type="button" class="copy" data-copied="已複製" aria-live="polite" hidden>複製</button></div>
+<div class="actions"><a href="https://github.com/Desarius-Games/Fibrin" class="primary">GitHub ↗</a><a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md">README ↗</a><a href="#license">MPL 2.0 ↘</a></div>
+</div>
+<img alt="" src="fibers.svg" width="510" height="320">
+</section>
+<section class="block" id="benchmarks">
+<div><h2>效能測試</h2><p>在記憶體中處理每則 64 位元組有序訊息所需的 CPU 時間。單則訊息以 KCP C 較快。Fibrin 記住下一個就緒位置，減少大批次處理時的重複搜尋。</p><p class="note">數值越低越好。本機中位數無法預測網際網路延遲。</p></div>
+<div>
+<div class="index"><b>01</b> 核心 <span dir="ltr">64 B · ns</span></div>
+<table class="micro" dir="ltr" aria-label="核心 · ns">
+<thead><tr><th scope="col" dir="auto">批次</th><td aria-hidden="true"></td><th scope="col">Fibrin</th><th scope="col">KCP C</th></tr></thead>
+<tbody><tr><th scope="row">1</th><td class="plot" aria-hidden="true"><i style="--v:96.332%"></i><i style="--v:49.706%"></i></td><td>240.83</td><td>124.27</td></tr><tr><th scope="row">4</th><td class="plot" aria-hidden="true"><i style="--v:42.066%"></i><i style="--v:32.422%"></i></td><td>105.16</td><td>81.05</td></tr><tr><th scope="row">8</th><td class="plot" aria-hidden="true"><i style="--v:30.148%"></i><i style="--v:30.160%"></i></td><td>75.37</td><td>75.40</td></tr><tr><th scope="row">16</th><td class="plot" aria-hidden="true"><i style="--v:24.444%"></i><i style="--v:29.638%"></i></td><td>61.11</td><td>74.10</td></tr><tr><th scope="row">32</th><td class="plot" aria-hidden="true"><i style="--v:23.270%"></i><i style="--v:29.071%"></i></td><td>58.18</td><td>72.68</td></tr><tr><th scope="row">64</th><td class="plot" aria-hidden="true"><i style="--v:23.042%"></i><i style="--v:28.450%"></i></td><td>57.61</td><td>71.12</td></tr></tbody>
+</table>
+<div class="footnote" dir="ltr">10 × 480 000 · RTT 60 ms · MTU 1200 · <a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md#benchmarks">README ↗</a></div>
+<div class="links" dir="ltr">CSV <a href="micro-036.csv" download>0.3.6 ↓</a> <a href="micro-035.csv" download>0.3.5 ↓</a> <a href="packets.csv" download>IPv4 ↓</a> <a href="raw-036.csv" download>RAW 0.3.6 ↓</a> <a href="raw-035.csv" download>RAW 0.3.5 ↓</a></div>
+</div>
+</section>
+<section class="block" id="room">
+<div><h2>房間 · 64</h2><p>本機 UDP 測試包含一位房主和 63 位訪客，比較完整伺服器。每 16 則訊息只有一則需要可靠傳輸，R1 對此使用 KCP C 或 KCP2K。</p>
+<div class="comparison">伺服器 CPU · Fibrin + Atrium<br><span dir="ltr"><b>−73.3%</b> vs R1 + KCP C</span><br><span dir="ltr"><b>−77.5%</b> vs R1 + KCP2K</span></div></div>
+<div>
+<div class="index"><b>02</b> 訊息 <span dir="ltr">18 × 30 240 = 544 320</span></div>
+<table class="room" aria-label="房間">
+<thead><tr><td></td><th scope="col" dir="ltr">Fibrin <wbr>+ Atrium</th><th scope="col" dir="ltr">R1 <wbr>+ KCP C</th><th scope="col" dir="ltr">R1 <wbr>+ KCP2K</th></tr></thead>
+<tbody><tr><th scope="row">伺服器 CPU <small>%</small></th><td dir="ltr">0.933</td><td dir="ltr">3.495</td><td dir="ltr">4.151</td></tr><tr><th scope="row">PSS <small>MiB</small></th><td dir="ltr">28.705</td><td dir="ltr">44.004</td><td dir="ltr">49.567</td></tr><tr><th scope="row">送達 <small>p50 · ms</small></th><td dir="ltr">0.208</td><td dir="ltr">0.207</td><td dir="ltr">0.231</td></tr><tr><th scope="row">送達 <small>p99 · ms</small></th><td dir="ltr">0.922</td><td dir="ltr">15.136</td><td dir="ltr">15.540</td></tr><tr><th scope="row">輸入 <small>p99 · ms</small></th><td dir="ltr">0.981</td><td dir="ltr">1.043</td><td dir="ltr">1.485</td></tr><tr><th scope="row">狀態 <small>p99 · ms</small></th><td dir="ltr">0.723</td><td dir="ltr">0.922</td><td dir="ltr">2.271</td></tr><tr><th scope="row">有序訊息 <small>p99 · ms</small></th><td dir="ltr">0.375</td><td dir="ltr">19.568</td><td dir="ltr">19.895</td></tr><tr><th scope="row">IP 位元組 <small>/ 送達</small></th><td dir="ltr">227.28</td><td dir="ltr">230.25</td><td dir="ltr">230.37</td></tr></tbody>
+</table>
+<div class="footnote" dir="ltr">i9-12900K · WSL2 / Ubuntu 24.04 · 2 s + 15 s · <a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md#benchmarks">README ↗</a></div>
+<div class="links">CSV <a href="room.csv" download>房間 ↓</a> <a href="attempts.csv" download>21 × UDP ↓</a> <a href="profiles.csv" download>11 / 75 ↓</a> <a href="interruption.csv" download>200 ms ↓</a></div>
+</div>
+</section>
+<section class="block" id="network">
+<div><h2>網路</h2><p>Aorta 解析邀請並選擇 Atrium 中繼站。房主核准玩家加入。Atrium 為每位玩家使用一條 Fibrin 連線轉送 Fireball 訊息。</p><p>Pulse 在遊戲資料路徑之外收集指標。遊戲負責通訊端、身分驗證和加密。</p></div>
+<div><div class="index"><b>03</b> Desarius Games <span>UDP</span></div>
+<div class="map" dir="ltr">
+<div>Aorta <span>⤏</span> Atrium <span>⤏</span> Pulse</div>
+<div class="stem">┆</div>
+<div class="route"><strong>Fireball</strong><span>↔</span><mark>Fibrin</mark><span>↔</span><strong>Atrium</strong><span>↔</span><mark>Fibrin</mark><span>↔</span><strong>Fireball</strong></div>
+</div>
+<p>計算設計中的連線數。中繼能減少連線，但把每次更新廣播給所有人，流量仍可能按玩家數的平方成長。</p>
+<div class="control"><label for="players">玩家</label><input id="players" type="range" min="3" max="64" value="64" disabled><output for="players" id="count">64</output></div>
+<div class="nets" aria-live="polite">
+<figure><svg id="mesh" aria-hidden="true" viewBox="-110 -110 220 220"></svg><figcaption>全互連 <b id="pairs">2016</b><small dir="ltr">N(N−1)/2</small></figcaption></figure>
+<figure><svg id="relay" aria-hidden="true" viewBox="-110 -110 220 220"></svg><figcaption>透過中繼 <b id="links">64</b><small dir="ltr">N</small></figcaption></figure>
+</div>
+</div>
+</section>
+<section class="block" id="build">
+<div><h2>建置</h2><p dir="ltr">Linux x86-64<br><a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28 ↗</a><br>Clang · C11</p></div>
+<div><div class="index"><b>04</b> Fibrin <span>libfibrin.so · fibrin.h</span></div>
+<div class="shell"><pre dir="ltr"><code>mkdir -p build
+(
+  cd src
+  BLOOD_CPU=generic blood build --offline --release fibrin \
+    --emit cdylib --emit-header ../build/fibrin.h -o ../build/libfibrin.so
+)</code></pre><button type="button" class="copy" data-copied="已複製" aria-live="polite" hidden>複製</button></div>
+<div class="links"><a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md">C · README ↗</a><a href="https://github.com/Desarius-Games/Fibrin/tree/main/src">src/ ↗</a></div>
+</div>
+</section>
+<section class="block" id="license">
+<div><h2>授權</h2><p>此處僅發布 Fibrin 核心。我們的其他系統、SDK 和整合元件均為專有產品，需另行取得授權。</p><a href="https://desarius.games/technology/">Desarius Games ↗</a></div>
+<div><div class="index"><b>05</b> MPL 2.0 <span dir="ltr">Desarius Games S.R.L.</span></div>
+<p>MPL 2.0 允許商業遊戲使用。散布二進位檔時，請向接收者提供相應的授權原始碼及修改，並說明取得方式。獨立的遊戲檔案可以保留為私有。</p><div class="links"><a href="https://github.com/Desarius-Games/Fibrin/blob/main/LICENSE">MPL 2.0 ↗</a><a href="https://www.mozilla.org/en-US/MPL/2.0/FAQ/">Mozilla FAQ ↗</a></div>
+<p>若需依其他條款散布對 Fibrin 的修改，請聯絡 Desarius Games 簽訂書面商業協議。</p><div class="links"><a class="primary" href="https://desarius.games/licensing/">授權 ↗</a><a href="mailto:info@desarius.games?subject=Fibrin">info@desarius.games</a></div>
+</div>
+</section>
+<section class="block" id="next"><h2>下一步</h2><p>我們計畫降低單則訊息的成本，跨機器測試封包遺失及延遲變化，並公布可重現的比較結果。</p></section>
+</main>
+<footer><a href="https://desarius.games/">Desarius Games S.R.L. ↗</a><a href="https://web.desarius.games/">web.desarius.games ↗</a><a href="#top">Fibrin ↑</a></footer>
+</body>
+</html>

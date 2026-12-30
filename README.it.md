@@ -5,11 +5,15 @@ Blood 0.0.28 · Fibrin 0.3.6 · ABI C 3 · Protocollo 2
 
 [English](README.md) · [Compilazione](#compilare-su-linux) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
 
+**[Scarica il repository](https://github.com/Desarius-Games/Fibrin/archive/refs/heads/main.zip)** e apri [docs/it.html](docs/it.html) in locale per i grafici, lo schema interattivo della rete e i comandi di compilazione in 33 lingue. Mantieni insieme i file della cartella [docs](docs/). GitHub mostra il sorgente HTML.
+
 Il gioco deve applicare ogni modifica all’inventario nell’ordine corretto. Per un giocatore in movimento può bastare la posizione più recente. Fibrin permette di scegliere come consegnare ogni messaggio, con otto flussi indipendenti per connessione. Un comando mancante su un flusso ordinato lascia procedere gli altri flussi.
 
 L’applicazione fornisce i datagrammi UDP in ingresso e un orologio monotono. Fibrin restituisce i datagrammi da inviare, gli eventi da elaborare e la prossima scadenza. Socket, ciclo di gioco e instradamento delle sessioni restano sotto il controllo dell’applicazione.
 
 **Questo repository contiene il nucleo autonomo di Fibrin.** Puoi usarlo secondo la [Mozilla Public License 2.0](LICENSE) oppure richiedere un [accordo commerciale separato](https://desarius.games/licensing/). Gli altri prodotti e le integrazioni Desarius richiedono licenze proprie.
+
+**Stato della 0.3.6** · Versione candidata per il collaudo. Abbiamo verificato 49 test del nucleo e la compilazione per Linux e Windows x64. La validazione su più macchine, una prova di lunga durata e la revisione indipendente per l’uso in produzione restano da completare.
 
 ## Scegliere la modalità di consegna
 
@@ -143,7 +147,7 @@ Abbiamo misurato due aspetti su Intel Core i9-12900K con Ubuntu 24.04 in WSL2. N
 
 ### Quanto costa il solo trasporto?
 
-**Nanosecondi di CPU per messaggio ordinato da 64 byte consegnato**, mediana di 10 prove per cella. In ogni prova abbiamo consegnato in memoria 480.000 messaggi su un singolo flusso. Abbiamo alternato l’ordine delle implementazioni, simulato un’andata e ritorno di 60 ms senza perdite e impostato la MTU a 1.200 byte. Fibrin usava il profilo 11. [KCP C](https://github.com/skywind3000/kcp) usava `ikcp_nodelay(1,10,2,1)` e finestre di 128. Il gruppo indica quanti messaggi erano pronti insieme.
+**Nanosecondi di CPU per messaggio ordinato da 64 byte consegnato**, mediana di 10 prove per cella. In ogni prova abbiamo consegnato in memoria 480.000 messaggi su un singolo flusso. Abbiamo alternato l’ordine delle implementazioni, simulato un’andata e ritorno di 60 ms senza perdite e impostato la MTU a 1.200 byte. Fibrin usava il profilo 11. [KCP C](https://github.com/skywind3000/kcp) usava `ikcp_nodelay(1,10,2,1)` e finestre di 128. Il gruppo indica quanti messaggi erano pronti insieme per direzione. Il programma C effettua 1.000 cicli di riscaldamento e misura anche conferme e validazione del contenuto. La colonna KCP C proviene dalle prove con la 0.3.6.
 
 | Gruppo | Fibrin 0.3.5 | Fibrin 0.3.6 | KCP C |
 | ---: | ---: | ---: | ---: |
@@ -178,6 +182,17 @@ Un host e 63 ospiti simulati su UDP IPv4 locale. Ogni ospite inviava 15 input da
 **Il server Desarius ha usato il 73,3% di CPU in meno rispetto a R1 con KCP C e il 77,5% in meno rispetto a R1 con KCP2K.** La differenza fra le mediane di consegna di Desarius e R1 con KCP C è di circa 0,001 ms. Il divario sul p99 si concentra sui messaggi ordinati. Le misure riguardano il server completo. Runtime, pianificazione degli invii, buffer e relay contribuiscono al risultato. Queste prove non isolano il contributo di ciascun componente e non prevedono la latenza su Internet.
 
 [Le 18 prove valide della stanza (CSV)](docs/room.csv) · Sei ordini di esecuzione bilanciati, 2 s di riscaldamento e 15 s di misura per prova, 30.240 consegne ciascuna, **544.320 in totale**, nessun messaggio perso o duplicato nelle prove valide. Abbiamo ripetuto l’intero gruppo con seme 736 perché il generatore aveva accumulato 35,1 ms di ritardo, oltre il limite di 10 ms. Server e generatore giravano su CPU logiche distinte. La CPU del server comprende tutti i suoi processi. Misuriamo il tempo dall’invio alla consegna all’applicazione ricevente e riportiamo la mediana dei percentili calcolati per ogni prova.
+
+<details>
+<summary><strong>Tutti i tentativi, i profili precedenti e le prove di interruzione</strong></summary>
+
+[I 21 tentativi della stanza (CSV)](docs/attempts.csv) comprendono il gruppo escluso. Filtra `accepted_group = 1` per ottenere la tabella. Nell’ordine delle colonne il generatore ha usato il 2,494%, il 6,601% e il 7,442% di una CPU logica. Il tempo fra la presentazione del primo input e l’invio dell’ultimo dei 63 input è stato inferiore su R1 (0,157 ms con KCP C e 0,169 ms con KCP2K) rispetto a Desarius (0,232 ms). Questo intervallo misura il generatore. I percentili della consegna comprendono anche il lavoro successivo.
+
+[Confronto precedente su 32 prove (CSV)](docs/profiles.csv) · Quattro prove per configurazione e modalità di chiamata con lo stesso carico di gioco. Con `step` e profilo 75, passando da 0.3.5 a 0.3.6 la CPU mediana del server è scesa dall’1,040% allo 0,954% di una CPU logica. Passando dal profilo 11 al 75 sulla 0.3.5 i byte IP per consegna sono scesi da 242,43 a 227,31. Lo zero identifica R1, che non usa profili Fibrin. La serie `legacy` usava chiamate separate di invio, lettura e ricezione mentre la macchina svolgeva altri lavori. Il p99 degli input sulla 0.3.6 era di 1,750 ms contro 1,291 ms su R1. Da quella serie sono stati esclusi tre gruppi completi e uno parziale. Le due serie hanno avuto carichi di sistema diversi, quindi non possiamo attribuire la differenza alla sola API.
+
+[Prove di interruzione (CSV)](docs/interruption.csv) · In prove Desarius indipendenti abbiamo collegato due stanze da 64 e 2 partecipanti a 15 Hz su reti emulate con WireGuard sulla stessa macchina. Con 2 ms di ritardo per tratta sono arrivate tutte le 115.200 risposte in 120 secondi e 65 hanno superato il tick successivo. Con 10 ms per tratta e un’interruzione di 200 ms sono arrivate tutte le 9.600 risposte in 10 secondi e 256 hanno superato il tick successivo. Il p99 di andata e ritorno dal comando allo stato nella stanza più grande è passato da 10,741 a 195,398 ms. Ripetendo le prove durante altri lavori, le risposte tardive sono salite a 1.002 e 568. Questi tempi comprendono l’elaborazione dell’host e il ritorno dello stato. Il confronto della stanza sopra misura la consegna in una direzione.
+
+</details>
 
 ## Prossimi passi
 

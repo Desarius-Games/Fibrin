@@ -1,0 +1,173 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0b0c;
+  --white: #f0ece9;
+  --ink: #d7d4d0;
+  --gray: #a7a4a3;
+  --hair: #302d2e;
+  --red: #ff4157;
+  --accent: #f62641;
+  --panel: #161617;
+  font: 15px/1.68 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: var(--ink);
+  background: var(--bg);
+  scroll-padding: 32px;
+}
+* { box-sizing: border-box }
+body { margin: 0 auto; max-width: 1280px; padding: 0 clamp(20px,5vw,68px); overflow-wrap: anywhere }
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  opacity: .24;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg,#fff1,transparent 1px,transparent 3px);
+}
+:lang(ar) body, :lang(hi) body, :lang(th) body { font-family: system-ui, sans-serif; line-height: 1.8 }
+a { color: var(--red); text-decoration: none }
+a:hover { text-decoration: underline; text-underline-offset: .26em }
+a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--white); outline-offset: 4px }
+b, strong { color: var(--white) }
+p, figure, h1, h2, pre { margin: 0 }
+p + p { margin-block-start: 1.2rem }
+p + a, .links + p { display: inline-block; margin-block-start: 1.5rem }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+header, footer, nav, .actions, .links, .index, .control, .shell { display: flex; align-items: center; gap: 1.35rem }
+header, footer { padding-block: 1.5rem; font-size: .88rem; justify-content: space-between }
+header { position: relative; z-index: 1; flex-wrap: wrap }
+header a, footer a, summary { color: var(--gray) }
+nav { flex-wrap: wrap; gap: .6rem 1.7rem }
+.brand { color: var(--white); white-space: nowrap }
+.brand span, summary span, header a:hover, summary:hover, footer a:hover { color: var(--red) }
+summary { cursor: pointer; list-style: none; white-space: nowrap }
+summary::-webkit-details-marker { display: none }
+details div {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 4rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(12rem,1fr));
+  width: min(100%,42rem);
+  gap: .22rem;
+  max-height: min(32rem,70vh);
+  overflow: auto;
+  padding: .8rem;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  box-shadow: 0 1.4rem 4rem #000c;
+}
+details a { padding: .22rem .5rem; color: var(--ink) }
+[aria-current] { background: var(--red); color: var(--bg) }
+[aria-current]:hover { color: var(--bg) }
+.hero, .block { display: grid; align-items: start; gap: 7%; grid-template-columns: minmax(0, 29fr) minmax(0, 64fr) }
+.hero { grid-template-columns: minmax(0, 51fr) minmax(0, 42fr); align-items: center; padding: 4.7rem 0 6.4rem }
+.hero img { width: 100%; height: auto; mask-image: radial-gradient(ellipse, black 64%, transparent 85%) }
+h1 svg { display: block; width: min(17rem, 76%); color: var(--accent) }
+.subtitle { margin-top: 2rem; font-size: 1.13rem; color: var(--white) }
+mark { background: var(--red); color: #090909; font-weight: bold; padding: .05em .26em; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+.versions, .footnote, .links, .note, small { color: var(--gray); font-size: .86rem }
+.versions { margin: 1.6rem 0 .75rem }
+.versions b { color: var(--red) }
+.versions a { color: inherit }
+.shell { padding: .9rem 1.1rem; background: var(--panel); justify-content: space-between; gap: .6rem }
+pre, code, button { font: inherit }
+pre { overflow-x: auto; color: var(--white); font-size: .86rem; text-align: left; min-width: 0; padding-block: .2rem; white-space: pre-wrap; overflow-wrap: anywhere }
+button { cursor: pointer; color: var(--gray); background: transparent; padding: .25rem; border: 0; font-size: .84rem }
+button:hover { color: var(--red) }
+.actions, .links { flex-wrap: wrap; font-size: .88rem; margin-block-start: 1rem; gap: .65rem 1.25rem }
+.primary { display: inline-block; padding: .4rem .95rem; color: var(--white); background: var(--panel) }
+.primary::before { content: "✦"; color: var(--red); margin-inline-end: .6em }
+.primary:hover { color: var(--red) }
+.block { padding-bottom: 6rem }
+h2 { text-transform: uppercase; color: var(--white); font-size: 1.16rem; font-weight: 600; letter-spacing: .045em; line-height: 1.4; margin-bottom: 1rem }
+.index { border-bottom: 1px solid var(--hair); font-size: .88rem; color: var(--white); gap: 1rem; margin-bottom: 1.2rem; line-height: 1.4 }
+.index b { border-bottom: 2px solid var(--accent); color: var(--red); padding: 0 .4rem .65rem }
+.index span { margin-inline-start: auto; color: var(--gray); text-align: end }
+.index { align-items: baseline }
+table { width: 100%; border-collapse: collapse; font-size: .91rem; font-variant-numeric: tabular-nums }
+td, th { text-align: end; padding: .55rem 0; font-weight: normal; line-height: 1.36 }
+th:first-child { text-align: start }
+thead { color: var(--gray) }
+.micro tr > :nth-child(3), .room tr > :nth-child(2) { color: var(--red) }
+.micro th:first-child { width: 16% }
+.micro th:nth-child(n+3) { width: 16% }
+.plot { padding-inline: .5rem }
+.plot i { display: block; height: .53rem; background: repeating-linear-gradient(125deg,#393537 0 1px, transparent 1px 5px) }
+.plot i + i { margin-block-start: .23rem }
+.plot i::before { display: block; content: ""; height: 100%; width: var(--v); background: repeating-linear-gradient(125deg,#ff6475 0 1px,var(--accent) 1px 3px) }
+.plot i + i::before { background: #93908f }
+.footnote { margin-top: 1.15rem }
+.room { table-layout: fixed }
+.room tr > :first-child { width: 32% }
+.room td { text-align: right }
+[dir=rtl] .room td { text-align: left }
+.room th:not(:first-child) { text-align: right }
+[dir=rtl] .room th:not(:first-child) { text-align: left }
+.room tr { border-bottom: 1px solid #222 }
+.room small { white-space: normal }
+tbody tr:hover { background: var(--panel) }
+.map { text-align: center; margin: 2rem 0; font-size: .95rem }
+.map span, .stem { color: var(--red) }
+.route { display: flex; justify-content: space-between; align-items: center }
+.control { margin: 1.4rem 0; gap: 1rem }
+input { flex: 1; min-width: 0; accent-color: var(--red); cursor: ew-resize }
+output { color: var(--red); min-width: 2em }
+.nets { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; text-align: center }
+.nets svg { width: min(14rem,100%); color: var(--ink) }
+.nets svg:empty { display: none }
+#relay, #links { color: var(--red) }
+figcaption { font-size: .9rem }
+figcaption b, figcaption small { display: block }
+figcaption b { font-size: 1.35rem }
+#build .shell { flex-direction: column; align-items: stretch }
+#build button { align-self: flex-end }
+footer { border-top: 1px solid var(--hair); flex-wrap: wrap }
+.comparison { font-size: .86rem; line-height: 1.9; color: var(--gray); margin-top: 1.3rem }
+.comparison b { color: var(--red) }
+@media (max-width: 1030px) {
+  header { flex-wrap: wrap }
+  nav { order: 3; width: 100% }
+  .hero { padding-block: 3rem 5rem }
+  .hero, .block { gap: 5% }
+  .hero .shell { display: block }
+  .hero button { margin-top: .5rem; padding: 0 }
+  .route { font-size: .83rem }
+}
+@media (max-width: 825px) {
+  .hero, .block { grid-template-columns: minmax(0,1fr); gap: 1.65rem; padding-bottom: 4.5rem }
+  .hero img { display: none }
+  h1 svg { width: 14rem }
+  .hero .shell { display: flex }
+  .hero button { margin-top: 0 }
+  .subtitle { margin-top: 1.5rem }
+  .subtitle { padding-inline: .33em }
+  .block div:first-child p { max-width: 65ch }
+  header { gap: 1rem }
+  nav { gap: .55rem 1.1rem }
+}
+@media (max-width: 580px) {
+  :root { font-size: 14px }
+  .hero { padding-top: 2rem }
+  .hero .shell { display: block }
+  .hero button { margin-top: .55rem }
+  header, footer { font-size: .85rem; gap: .9rem }
+  nav { gap: .5rem .85rem }
+  summary { max-width: 43vw; white-space: normal; text-align: end }
+  details div { grid-template-columns: 1fr 1fr; gap: .22rem 0 }
+  .room, .micro { font-size: clamp(11px,3vw,13px) }
+  .room small { display: block; font-size: .94em }
+  .room th { padding-inline: .12rem }
+  .micro th:first-child { width: 23% }
+  .micro th:nth-child(n+3) { width: 18% }
+  .route { font-size: clamp(9px,2.7vw,12px) }
+  .index { gap: .6rem }
+  .shell { padding: .8rem }
+  pre { font-size: .81rem; white-space: pre-wrap; overflow-wrap: anywhere }
+  .links, .actions { gap: .7rem 1rem }
+}
+@media print {
+  :root { color-scheme: light; background: white; --white: #000; --panel: #eee; --ink: #000; --gray: #444; --red: #b10e15 }
+  header, .copy, .hero img, .control input { display: none }
+  .block, .hero { display: block; padding: 1rem 0; break-inside: avoid }
+  .index { margin-top: 1rem }
+}

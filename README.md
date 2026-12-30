@@ -5,11 +5,15 @@ Blood 0.0.28 · Fibrin 0.3.6 · C ABI 3 · Wire protocol 2
 
 [Italiano](README.it.md) · [Build](#build-on-linux) · [Ecosystem](#the-desarius-ecosystem) · [Benchmarks](#benchmarks) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
 
+**[Download the repository](https://github.com/Desarius-Games/Fibrin/archive/refs/heads/main.zip)** and open [docs/index.html](docs/index.html) locally for the charts, interactive network diagram and build commands in 33 languages. Keep the [docs](docs/) folder together. GitHub displays the HTML source.
+
 A game may need every inventory change in order, yet only the newest position of a moving player. Fibrin lets you choose delivery per message, with eight independent flows per peer. A missing command on one ordered flow does not hold up the next ordered message on another.
 
 Your application supplies incoming UDP datagrams and a monotonic clock. Fibrin returns outgoing datagrams, application events and the next service deadline. You keep control of the socket, game loop and session routing.
 
 **This repository contains the standalone Fibrin core.** Use it under the [Mozilla Public License 2.0](LICENSE) or obtain a [separate commercial agreement](https://desarius.games/licensing/). Other Desarius products and integrations require their own licenses.
+
+**0.3.6 status** · Release candidate for evaluation. We verified 49 core tests and Linux and Windows x64 builds. Multi-machine validation, a long soak and an independent production review are still pending.
 
 ## Choose a delivery mode
 
@@ -143,7 +147,7 @@ We measured two different questions on an Intel Core i9-12900K running Ubuntu 24
 
 ### What does the transport cost on its own?
 
-**CPU nanoseconds per delivered 64-byte ordered message**, median of 10 runs per cell. Each run delivered 480,000 messages in memory on a single stream. We alternated implementation order, used a simulated 60 ms round trip with zero loss and an MTU of 1,200 bytes. Fibrin used profile 11. [KCP C](https://github.com/skywind3000/kcp) used `ikcp_nodelay(1,10,2,1)` and windows of 128. The batch is the number of messages ready together.
+**CPU nanoseconds per delivered 64-byte ordered message**, median of 10 runs per cell. Each run delivered 480,000 messages in memory on a single stream. We alternated implementation order, used a simulated 60 ms round trip with zero loss and an MTU of 1,200 bytes. Fibrin used profile 11. [KCP C](https://github.com/skywind3000/kcp) used `ikcp_nodelay(1,10,2,1)` and windows of 128. The batch is the number of messages ready together per direction. The C program warms up for 1,000 cycles and includes acknowledgments and content validation in its timings. The KCP C column comes from the 0.3.6 comparison.
 
 | Batch | Fibrin 0.3.5 | Fibrin 0.3.6 | KCP C |
 | ---: | ---: | ---: | ---: |
@@ -178,6 +182,17 @@ One host and 63 simulated guests used IPv4 UDP loopback. Each guest sent 15 inpu
 **The Desarius server used 73.3% less CPU than R1 with KCP C and 77.5% less than R1 with KCP2K.** Median delivery with native KCP C was within 0.001 ms of Desarius. The large p99 difference is concentrated in ordered messages. These are whole-server results. Runtime, scheduling, buffering and the relay all affect them. They cannot isolate the contribution of any one component or predict Internet latency.
 
 [All 18 accepted room runs (CSV)](docs/room.csv) · Six balanced orders, 2 s warm-up and 15 s measured per run, 30,240 deliveries each, **544,320 total**, zero missing or duplicate messages in accepted runs. We repeated the entire group for seed 736 after the load generator fell 35.1 ms behind its schedule, above the 10 ms limit. Server and generator ran on separate logical CPUs. Server CPU includes all server processes. We measured delivery from submission to application at the receiver and report medians of per-run percentiles.
+
+<details>
+<summary><strong>All attempts, earlier profiles and interruption tests</strong></summary>
+
+[All 21 room attempts (CSV)](docs/attempts.csv) includes the discarded group. Filter `accepted_group = 1` to match the table. The generator used 2.494%, 6.601% and 7.442% of a logical CPU in table order. The span from submitting the first input to sending the last of 63 inputs was shorter for R1 (0.157 ms with KCP C and 0.169 ms with KCP2K) than for Desarius (0.232 ms). This measures the generator. The delivery percentiles include subsequent work too.
+
+[Earlier 32-run comparison (CSV)](docs/profiles.csv) · Four runs per build and driver using the same traffic pattern. With `step` and profile 75, upgrading from 0.3.5 to 0.3.6 reduced median server CPU from 1.040% to 0.954% of a logical CPU. Switching from profile 11 to 75 on 0.3.5 reduced IP bytes per delivery from 242.43 to 227.31. Profile 0 identifies R1, which has no Fibrin profile. The `legacy` series used separate send, poll and input calls while other jobs shared the machine. Its 0.3.6 input p99 was 1.750 ms versus 1.291 ms on R1. Three complete groups and one partial group were excluded in that series. The two driver series ran under different loads, so their difference cannot be attributed to the API alone.
+
+[Interruption tests (CSV)](docs/interruption.csv) · In independent Desarius tests we connected two rooms of 64 and 2 participants at 15 Hz through emulated links and WireGuard on one machine. With 2 ms delay per leg, all 115,200 replies arrived in 120 seconds and 65 missed the next tick. With 10 ms per leg and a 200 ms outage, all 9,600 replies arrived in 10 seconds and 256 missed the next tick. Command-to-state round-trip p99 in the larger room rose from 10.741 to 195.398 ms. Repeating while other jobs ran raised late replies to 1,002 and 568. These timings include the return trip and the host's work. The room comparison above measures one-way delivery.
+
+</details>
 
 ## What we plan to improve
 
