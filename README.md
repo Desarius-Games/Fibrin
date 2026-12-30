@@ -1,5 +1,7 @@
 # Fibrin
 
+[![Built with Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
+
 **A UDP transport library for real-time multiplayer games, written in Blood by [Desarius Games](https://desarius.games/)**<br>
 Blood 0.0.28 · Fibrin 0.3.6 · C ABI 3 · Wire protocol 2
 
@@ -29,6 +31,8 @@ The [peer implementation](src/peer.blood) handles queues, acknowledgments and re
 **Integration boundary.** Fibrin itself does not encrypt datagrams or authenticate players. Your host must protect traffic, validate endpoints, authorize sessions and limit resource use. A transport acknowledgment confirms admission by the receiving peer. Use a game-level acknowledgment when a command must be committed to persistent state.
 
 ## Build on Linux
+
+[Blood](https://blood-lang.org/) is in pre-alpha. Use the pinned compiler version to reproduce this build.
 
 Install the [Blood 0.0.28 toolchain](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Clang and a C compiler. Put `blood` on your `PATH`. From the repository root on Linux x86-64, run the following command. The core uses only the Blood standard library.
 

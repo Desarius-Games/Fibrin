@@ -1,5 +1,7 @@
 # Fibrin
 
+[![Sviluppato con Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
+
 **Libreria di trasporto UDP per giochi multiplayer in tempo reale, scritta in Blood da [Desarius Games](https://desarius.games/)**<br>
 Blood 0.0.28 · Fibrin 0.3.6 · ABI C 3 · Protocollo 2
 
@@ -29,6 +31,8 @@ Il [codice del peer](src/peer.blood) gestisce code, conferme e ritrasmissioni. P
 **Compiti dell’applicazione.** Fibrin da solo non cifra i datagrammi e non autentica i giocatori. L’applicazione deve proteggere il traffico, convalidare gli interlocutori, autorizzare le sessioni e limitare le risorse. Una conferma di trasporto indica che il destinatario ha accettato il messaggio. Per sapere se un comando è stato salvato serve una conferma del gioco.
 
 ## Compilare su Linux
+
+[Blood](https://blood-lang.org/) è in fase pre-alpha. Usa la versione indicata del compilatore per riprodurre questa build.
 
 Installa [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Clang e un compilatore C. Assicurati che `blood` sia nel `PATH`. Dalla radice del repository su Linux x86-64 esegui il comando seguente. Il nucleo usa solo la libreria standard di Blood.
 
