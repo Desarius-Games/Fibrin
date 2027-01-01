@@ -25,7 +25,6 @@ priv struct Slot {
 
 @derive(Copy)
 priv struct Lane {
-    served: u64 = 0
     ordered: u64 = 0
     unordered: u64 = 0
     delivered: u64 = 0
@@ -33,8 +32,7 @@ priv struct Lane {
 }
 
 // Keep additional ordered streams together in one small allocation.
-// Unordered history and the optional priority scheduler have independent
-// storage. Neither is needed for ordinary ordered delivery.
+// Unordered history has separate storage, allocated on first use.
 @derive(Copy)
 priv struct OrderedState {
     ordered: u64 = 0
@@ -45,7 +43,6 @@ priv struct OrderedState {
 priv struct ExtraState {
     unordered: u64 = 0
     floor: u64 = 0
-    served: u64 = 0
 }
 
 // Only unordered gaps need a bitmap. In-order delivery advances the floor directly.
@@ -65,36 +62,40 @@ pub struct Peer {
     closed: bool = false
     reason: u8 = 0
     probing: bool = false
-    // A dense, untracked ordered run sent in a single packet. Valid until
+    // A dense, untracked ordered run sent in consecutive packets. Valid until
     // a queue change, a retry, or feedback requiring the regular scan.
     direct: bool = false
-    receive_limit: u64 = 1200
     scheduled: bool = false
     controls: bool = false
     receive_turn: u8 = 0
     stable_rtt: u8 = 0
     negotiated: bool = false
+    burst: u8 = 0  // At most 64 packets per tick.
+    splits: u8 = 0 // At most one outbound transfer per flow.
     features: u16 = 3
+    receive_limit: u64 = 1200
     limit: u64 = 1200
     now: u64 = 0
-    burst: u64 = 0
     serial: u64 = 0
     packet: u64 = 0
-    tracked: u64 = 0
+    // Queue and receipt capacities are bounded by 256, including the
+    // one-past-last free index. Keep public counters and sequences u64.
+    tracked: u16 = 0
+    tx_free: u16 = 0
+    rx_count: u16 = 0
     outcomes: Vec<Receipt> = []
     // Slots below tx_free are live. rx_front names the oldest pending
     // ticket while the receive slots are dense and in arrival order.
     // A dense FIFO of fresh packets can be emitted in slot order.
     // Once time advances a retry can overtake new data.
     tx_cursor: u64 = std.u64.MAX
-    tx_free: u64 = 0
     tx_count: u64 = 0
     rx_front: u64 = 0
-    rx_count: u64 = 0
     rx_expiry: u64 = std.u64.MAX
     tx_expiry: u64 = std.u64.MAX
     // Separate byte fields avoid five bytes of padding per lane. Keep
     // all sequence counters at full width and all eight lanes available.
+    served: [u8; 8] = [0; 8]
     priority: [u8; 8] = [NORMAL; 8]
     ttl: [u8; 8] = [250; 8]
     joining: [bool; 8] = [false; 8]
@@ -106,7 +107,6 @@ pub struct Peer {
     tx: Vec<Slot> = []
     rx: Vec<Slot> = []
     pool: Vec<Vec<u8>> = []
-    splits: u64 = 0
     assembled: u64 = 0
     keys_in: Vec<StateHead> = []
     keys_out: Vec<StateHead> = []
@@ -151,7 +151,6 @@ priv fn lane_state(p: Peer, f: u64) -> Lane {
     if f <= p.extra.len() {
         state.unordered = p.extra[f - 1].unordered
         state.floor = p.extra[f - 1].floor
-        state.served = p.extra[f - 1].served
     }
     state
 }
@@ -162,16 +161,26 @@ priv fn store_lane(mut p: Peer, f: u64, state: Lane) {
         if p.others.is_empty() { p.others = Vec.filled(7, OrderedState {}) }
         p.others[f - 1] = OrderedState { ordered: state.ordered, delivered: state.delivered }
     }
-    if state.unordered != 0 || state.floor != 0 || state.served != 0 {
+    if state.unordered != 0 || state.floor != 0 {
         if p.extra.is_empty() { p.extra = Vec.filled(7, ExtraState {}) }
-        p.extra[f - 1] = ExtraState { unordered: state.unordered, floor: state.floor, served: state.served }
+        p.extra[f - 1] = ExtraState { unordered: state.unordered, floor: state.floor }
     }
 }
 
+priv fn ordered_sequence(p: Peer, f: u64) -> u64 {
+    if f == 0 { p.primary.ordered } else if p.others.is_empty() { 0 } else { p.others[f - 1].ordered }
+}
+
+priv fn sent_through(mut p: Peer, f: u64, seq: u64) {
+    if f == 0 { p.primary.ordered = seq; return }
+    if p.others.is_empty() { p.others = Vec.filled(7, OrderedState {}) }
+    p.others[f - 1].ordered = seq
+}
+
 priv fn delivered_through(mut p: Peer, f: u64, seq: u64) {
-    let state = lane_state(p, f)
-    state.delivered = seq
-    store_lane(mut p, f, state)
+    if f == 0 { p.primary.delivered = seq; return }
+    if p.others.is_empty() { p.others = Vec.filled(7, OrderedState {}) }
+    p.others[f - 1].delivered = seq
 }
 
 pub fn Peer.open(session: u64) -> Peer { Peer { session, closed: session == 0 } }
@@ -277,7 +286,7 @@ pub fn Peer.send(mut p: Peer, m: Message, data: [u8]) -> i32 {
     }
     // Below 127 live slots no flow can hit its reserve. Keyed updates
     // still need the search for an existing value.
-    let index = p.tx_free
+    let index = p.tx_free.to_u64()
     if p.tx_count >= 127 || state_mode(m.mode) {
         index = vacant(p.tx, m, full_admission(p, m.flow))
     } else {
@@ -290,11 +299,10 @@ pub fn Peer.send(mut p: Peer, m: Message, data: [u8]) -> i32 {
     if p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
     let msg = m
     if m.mode == ORDERED {
-        let state = lane_state(p, f)
-        if state.ordered == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
-        state.ordered += 1
-        msg.seq = state.ordered
-        store_lane(mut p, f, state)
+        let previous = ordered_sequence(p, f)
+        if previous == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
+        msg.seq = previous + 1
+        sent_through(mut p, f, msg.seq)
     } else if m.mode == UNORDERED {
         let state = lane_state(p, f)
         if state.unordered == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
@@ -311,7 +319,7 @@ pub fn Peer.send(mut p: Peer, m: Message, data: [u8]) -> i32 {
     }
     if tracked {
         p.tracked += 1
-        p.outcomes.reserve(p.tracked - p.outcomes.len())
+        p.outcomes.reserve(p.tracked.to_u64() - p.outcomes.len())
     }
     if split {
         p.tx_cursor = std.u64.MAX
@@ -326,7 +334,7 @@ pub fn Peer.send(mut p: Peer, m: Message, data: [u8]) -> i32 {
         }
         if !replacing {
             p.tx_count += 1
-            p.tx_free = index + 1
+            p.tx_free = (index + 1).to_u16()
         }
         put(mut p.tx, index, msg, data, p.serial, p.now)
         let age = lifetime(p, msg)
@@ -382,21 +390,35 @@ priv fn update_rtt(mut srtt: u64, mut variation: u64, mut rto: u64, mut stable: 
     rto = std.num.clamp(srtt + std.num.max(15, 4 * variation), 50, 2000)
 }
 
+// Only a covering ACK may release the dense run. Preserve one RTT
+// sample per datagram, as in the ordinary slot scan.
+priv fn release_direct(mut p: Peer) {
+    let extra = p.tx[p.tx_count - 1].packets[0] - p.tx[0].packets[0]
+    for i in 0..p.tx_count { p.tx[i].live = false }
+    p.confirmed += p.tx_count
+    p.tx_count = 0
+    p.tx_free = 0
+    p.direct = false
+    p.tx_cursor = std.u64.MAX
+    let sample = p.now - p.tx[0].initial
+    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, sample)
+    for _ in 0..extra {
+        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, sample)
+    }
+}
+
 priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     if last < first || last > p.packet { return BAD }
     if p.tx_count == 0 { return 1 }
     p.tx_cursor = std.u64.MAX
     if p.direct {
-        p.direct = false
         let sent = p.tx[0].packets[0]
-        if first <= sent && sent <= last {
-            for i in 0..p.tx_count { p.tx[i].live = false }
-            p.confirmed += p.tx_count
-            p.tx_count = 0
-            p.tx_free = 0
-            update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, p.now - p.tx[0].initial)
+        let end = p.tx[p.tx_count - 1].packets[0]
+        if first <= sent && end <= last {
+            release_direct(mut p)
             return 1
         }
+        p.direct = false
     }
     if p.tx_count == 1 && p.tx[0].live && p.tx[0].tries == 1 && p.tx[0].stride == 0 &&
         p.tx[0].id == 0 && p.tx[0].packets[0] >= first && p.tx[0].packets[0] <= last {
@@ -418,7 +440,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
             if number >= first && number <= last {
                 s.live = false
                 p.tx_count -= 1
-                p.tx_free = std.num.min(p.tx_free, slot)
+                p.tx_free = std.num.min(p.tx_free.to_u64(), slot).to_u16()
                 if s.stride != 0 {
                     let f = s.msg.flow.to_u64()
                     p.transfers[f].remaining -= 1
@@ -493,13 +515,26 @@ pub fn Peer.input_event(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
     result
 }
 
+// Only the next sequence is immediately deliverable without consulting
+// buffered data. Closing an unordered gap can also retire later bitmap bits.
+priv fn next_reliable(p: Peer, m: Message) -> bool {
+    if m.mode == ORDERED && m.flow == 0 { return m.seq - 1 == p.primary.delivered }
+    let state = lane_state(p, m.flow.to_u64())
+    if m.mode == ORDERED { m.seq - 1 == state.delivered } else { m.mode == UNORDERED && m.seq - 1 == state.floor }
+}
+
+priv fn advance_reliable(mut p: Peer, m: Message) {
+    if m.mode == ORDERED { delivered_through(mut p, m.flow.to_u64(), m.seq) }
+    else { lane_mark(mut p, m.flow.to_u64(), m.seq) }
+}
+
 // Single ready messages need no intermediate slot or payload allocation.
 priv fn deliver_or_queue(mut p: Peer, m: Message, data: [u8], mut dst: [u8]) -> i32 {
     if dst.len() >= 20 + data.len() && p.rx_count == 0 && !has_path(p) &&
-        (m.mode == RAW || (m.mode == ORDERED && m.seq - 1 == lane_state(p, m.flow.to_u64()).delivered)) {
+        (m.mode == RAW || next_reliable(p, m)) {
         if p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
         p.serial += 1
-        if m.mode == ORDERED { delivered_through(mut p, m.flow.to_u64(), m.seq) }
+        if m.mode != RAW { advance_reliable(mut p, m) }
         p.delivered_bytes += data.len()
         return event_bytes(mut dst, m, data)
     }
@@ -636,7 +671,7 @@ priv fn Peer.receive_group(mut p: Peer, first: Message, data: [u8]) -> i32 {
     for i in 0..count {
         let end = at + 2 + std.bytes.load_u16_le(data, at).to_u64()
         if first.seq + i > floor && !known[i] {
-            let index = if empty { p.rx_count } else { p.rx.len() }
+            let index = if empty { p.rx_count.to_u64() } else { p.rx.len() }
             if next_free < vacancies {
                 index = free[next_free]
                 next_free += 1
@@ -724,7 +759,7 @@ priv fn receive_capacity(p: Peer, flow: u8) -> u64 {
 priv fn receive_slot(p: Peer, m: Message, head: bool) -> u64 {
     let i = vacant(p.rx, m, head)
     let cap = receive_capacity(p, m.flow)
-    if p.rx_count >= cap - if head { 0 } else { 8 } {
+    if p.rx_count.to_u64() >= cap - if head { 0 } else { 8 } {
         if i >= p.rx.len() || !p.rx[i].live { return std.u64.MAX }
     }
     i
@@ -892,9 +927,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
     p.burst += 1
     if p.scheduled {
         let f = p.tx[chosen].msg.flow.to_u64()
-        let state = lane_state(p, f)
-        state.served = p.packet
-        store_lane(mut p, f, state)
+        mark_served(mut p, f)
     }
     for i in chosen..chosen + count {
         let tries = p.tx[i].tries
@@ -921,7 +954,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         if p.tx[i].msg.mode > UNORDERED {
             p.tx[i].live = false
             p.tx_count -= 1
-            p.tx_free = std.num.min(p.tx_free, i)
+            p.tx_free = std.num.min(p.tx_free.to_u64(), i).to_u16()
         }
     }
     if (p.features & DELTAS) != 0 && state_mode(p.tx[chosen].msg.mode) {
@@ -952,8 +985,14 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
 
 pub fn Peer.next(p: Peer) -> u64 {
     if p.closed { return std.u64.MAX }
-    if !has_path(p) && !p.probing && p.burst < 64 &&
-        (p.tx_cursor < p.tx.len() && p.tx[p.tx_cursor].live || !p.acks.is_empty()) { return p.now }
+    if !has_path(p) && !p.probing && p.burst < 64 {
+        if !p.acks.is_empty() || !p.refreshes.is_empty() { return p.now }
+        if p.tx_count == 0 { return std.num.max(p.now, p.rx_expiry) }
+        // Every member in a fresh run was born at the same time and
+        // has the same first deadline, always before reliable expiry.
+        if p.direct { return std.num.max(p.now, std.num.min(p.tx[0].due, p.rx_expiry)) }
+        if p.tx_cursor < p.tx.len() && p.tx[p.tx_cursor].live { return p.now }
+    }
     let due = std.u64.MAX
     let deadline = p.rx_expiry
     if p.probing { due = p.path[0].search.due }
@@ -979,7 +1018,7 @@ pub fn Peer.next(p: Peer) -> u64 {
 
 pub fn Peer.pending(p: Peer) -> u64 {
     if p.tx_count == 0 { return 0 }
-    let n = p.splits
+    let n = p.splits.to_u64()
     for s in p.tx {
         if s.live && s.stride == 0 && s.msg.mode <= UNORDERED { n += 1 }
     }
@@ -1018,9 +1057,9 @@ pub fn Peer.stat(p: Peer, index: u32) -> u64 {
         12 => p.rto,
         13 => p.reserved(),
         14 => p.reason.to_u64(),
-        15 => p.tracked,
+        15 => p.tracked.to_u64(),
         16 => p.outcomes.len(),
-        17 => p.rx_count,
+        17 => p.rx_count.to_u64(),
         18 => p.features.to_u64(),
         19 => p.limit,
         20 => p.maximum(),

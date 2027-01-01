@@ -27,6 +27,18 @@ priv fn full_admission(p: Peer, flow: u8) -> bool {
     !p.scheduled || p.priority[flow.to_u64()] == CONTROL
 }
 
+// Only relative order matters. Zero denotes never visited, eight the
+// most recently served flow. Move one flow to the end without disturbing
+// ties among untouched flows or allocating unordered sequence storage.
+priv fn mark_served(mut p: Peer, f: u64) {
+    let old = p.served[f]
+    if old == 8 { return }
+    for i in 0..8u64 {
+        if p.served[i] > old { p.served[i] -= 1 }
+    }
+    p.served[f] = 8
+}
+
 // One turn in eight serves the least recently visited ready lane
 priv fn precedes(p: Peer, candidate: u64, chosen: u64) -> bool {
     let a = p.tx[candidate].msg
@@ -34,8 +46,8 @@ priv fn precedes(p: Peer, candidate: u64, chosen: u64) -> bool {
     if a.flow != b.flow {
         let i = a.flow.to_u64()
         let j = b.flow.to_u64()
-        if (p.packet & 7) == 7 && lane_state(p, i).served != lane_state(p, j).served {
-            return lane_state(p, i).served < lane_state(p, j).served
+        if (p.packet & 7) == 7 && p.served[i] != p.served[j] {
+            return p.served[i] < p.served[j]
         }
         if p.priority[i] != p.priority[j] {
             return p.priority[i] < p.priority[j]

@@ -209,7 +209,7 @@ priv fn credit_ack(mut p: Peer, mut dst: [u8]) -> i32 {
     dst[n - 1] = (a.last - a.first).to_u8()
     p.path[0].last_ack = a.last
     p.path[0].revision += 1
-    p.path[0].advertised = 248 - std.num.min(248, p.rx_count)
+    p.path[0].advertised = 248 - std.num.min(248, p.rx_count.to_u64())
     std.bytes.store_u64_le_slice(mut dst, n, p.path[0].revision)
     std.bytes.store_u16_le_slice(mut dst, n + 8, p.path[0].advertised.to_u16())
     p.burst += 1

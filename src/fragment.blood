@@ -63,7 +63,7 @@ priv fn split_send(mut p: Peer, msg: Message, id: u64, data: [u8]) {
         p.tx[index].id = id
         index += 1
     }
-    p.tx_free = index
+    p.tx_free = index.to_u16()
     p.tx_expiry = std.num.min(p.tx_expiry, p.now + RELIABLE_AGE)
 }
 

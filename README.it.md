@@ -3,7 +3,7 @@
 [![Sviluppato con Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
 
 **Libreria di trasporto UDP per giochi multiplayer in tempo reale, scritta in Blood da [Desarius Games](https://desarius.games/)**<br>
-Blood 0.0.28 · Fibrin 0.3.10 · ABI C 3 · Protocollo 2
+Blood 0.0.28 · Fibrin 0.3.11 · ABI C 3 · Protocollo 2
 
 [English](README.md) · [Compilazione](#compilare-su-linux) · [Test](#eseguire-i-test-del-nucleo) · [ABI C](#interfaccia-c) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
 
@@ -15,7 +15,7 @@ L’applicazione fornisce i datagrammi UDP in ingresso e un orologio monotono. F
 
 **Questo repository contiene il nucleo autonomo di Fibrin.** Puoi usarlo secondo la [Mozilla Public License 2.0](LICENSE) oppure richiedere un [accordo commerciale separato](https://desarius.games/licensing/). Gli altri prodotti e le integrazioni Desarius richiedono licenze proprie.
 
-**Nucleo 0.3.10 su `main`** · [Cronologia](CHANGELOG.it.md) · Superati 49 test offline su Linux x64. Questa è una versione di sviluppo. La [candidata 0.3.6](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) ha pacchetti propri. Compila insieme la libreria e il suo header.
+**Nucleo 0.3.11 su `main`** · [Cronologia](CHANGELOG.it.md) · Superati 49 test offline su Linux x64. Questa è una versione di sviluppo. La [candidata 0.3.6](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) ha pacchetti propri. Compila insieme la libreria e il suo header.
 
 ## Scegliere la modalità di consegna
 

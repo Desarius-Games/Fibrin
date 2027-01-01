@@ -27,7 +27,7 @@ priv fn receipt_for(s: Slot, reason: u8) -> Receipt {
 }
 
 priv fn trackable(p: Peer, id: u64) -> i32 {
-    if p.tracked >= TRACKING_LIMIT { return BLOCK }
+    if p.tracked.to_u64() >= TRACKING_LIMIT { return BLOCK }
     for s in p.tx {
         if s.live && s.id == id { return BAD }
     }
@@ -101,7 +101,7 @@ priv fn expire_peer(mut p: Peer) -> i32 {
                 if reliable { return stop_peer(mut p, STOP_SEND_TIMEOUT) }
                 p.tx[i].live = false
                 p.tx_count -= 1
-                p.tx_free = std.num.min(p.tx_free, i)
+                p.tx_free = std.num.min(p.tx_free.to_u64(), i).to_u16()
                 p.expired += 1
             } else {
                 p.tx_expiry = std.num.min(p.tx_expiry, end)

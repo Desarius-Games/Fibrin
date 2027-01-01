@@ -111,10 +111,30 @@ priv struct Frame {
     last: u64 = 0
 }
 
+priv fn valid_prefix(wire: [u8], session: u64) -> bool {
+    wire.len() >= 17 && wire.len() <= 1200 && wire[0] == 'F' && wire[1] == 'B' &&
+        wire[2] == WIRE_VERSION && std.bytes.load_u64_le(wire, 4) == session
+}
+
+// Short reliable data without feedback. Both the immediate event path
+// and regular input use this exact validation before touching any state.
+priv fn short_reliable(wire: [u8], session: u64) -> Option<Frame> {
+    if wire.len() < 22 || wire.len() > MAX_DATA + 22 || !valid_prefix(wire, session) { return .None }
+    let kind = wire[3] & 199
+    if kind != ORDERED && kind != UNORDERED { return .None }
+    let packet = std.bytes.load_u32_le(wire, 12).to_u64()
+    let seq = std.bytes.load_u32_le(wire, 16).to_u64()
+    if packet == 0 || seq == 0 || std.bytes.load_u16_le(wire, 20).to_u64() != wire.len() - 22 { return .None }
+    let msg = Message { mode: kind, flow: (wire[3] >> 3) & 7, seq }
+    .Some(Frame { msg, packet, start: 22, end: wire.len() })
+}
+
 // Validate every field, including any ACK trailer, before touching peer state
 priv fn decode(wire: [u8], session: u64, sent: u64) -> Option<Frame> {
-    if wire.len() < 17 || wire.len() > 1200 || wire[0] != 'F' || wire[1] != 'B' ||
-        wire[2] != WIRE_VERSION || std.bytes.load_u64_le(wire, 4) != session { return .None }
+    if wire.len() >= 4 && ((wire[3] & 199) == ORDERED || (wire[3] & 199) == UNORDERED) {
+        return short_reliable(wire, session)
+    }
+    if !valid_prefix(wire, session) { return .None }
     let mode = wire[3] & 7
     let flow = (wire[3] >> 3) & 7
     let extended = (wire[3] & 64) != 0
