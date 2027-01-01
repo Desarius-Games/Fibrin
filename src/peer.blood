@@ -790,7 +790,13 @@ priv fn Peer.receive_group(mut p: Peer, first: Message, data: [u8]) -> i32 {
             needed -= 1
         }
     }
-    if needed > 0 && (used + needed > receive_capacity(p, first.flow) - 8 || same + needed > 127) { return BLOCK }
+    if needed > 0 {
+        // The missing head may consume its own reserved flow slot once.
+        // Never spend the shared reserve or accept only part of the run.
+        let head = first.seq > floor && first.seq - floor == 1 && !known[0]
+        if used + needed > receive_capacity(p, first.flow) - 8 ||
+            same + needed > (if head { 128 } else { 127 }) { return BLOCK }
+    }
     if p.serial > std.u64.MAX - needed { return stop_peer(mut p, STOP_COUNTER) }
     p.duplicates += count - needed
     at = 0
@@ -933,16 +939,17 @@ pub fn Peer.event(mut p: Peer, mut dst: [u8]) -> i32 {
     n
 }
 
-// Keep a second retry together only if both previous attempts shared
-// a datagram and RTT samples show reordering is plausible. Return to
-// individual messages afterwards so a receiver with one slot can advance.
+// A variable path can keep a shared history for a second retry.
+// For two more retries require fresh ACKs for later packets. Then
+// split unconditionally so a receiver with one slot can advance.
 priv fn Peer.group_count(p: Peer, chosen: u64, room: u64, single: u64) -> u64 {
     let first = p.tx[chosen].msg
     let attempt_count = p.tx[chosen].tries
     if (p.features & GROUPS) == 0 || first.mode != ORDERED || p.tx[chosen].stride != 0 ||
-        attempt_count > 2 || (attempt_count > 0 && p.srtt == 0) { return 1 }
-    if attempt_count == 2 && (p.scheduled || has_path(p) || p.stable_rtt >= 32 ||
+        attempt_count > 4 || (attempt_count > 0 && p.srtt == 0) { return 1 }
+    if attempt_count >= 2 && (p.scheduled || has_path(p) || p.stable_rtt >= 32 ||
         (p.peaks.recent <= p.srtt && p.peaks.prior <= p.srtt)) { return 1 }
+    if attempt_count >= 3 && p.tx[chosen].skips == 0 { return 1 }
     let size = single + 2
     let count: u64 = 1
     while count < MAX_GROUP && chosen + count < p.tx.len() {
@@ -950,7 +957,9 @@ priv fn Peer.group_count(p: Peer, chosen: u64, room: u64, single: u64) -> u64 {
         let m = p.tx[i].msg
         if !p.tx[i].live || p.tx[i].stride != 0 || p.tx[i].tries != attempt_count || due_at(p.tx[i]) > p.now ||
             (attempt_count > 0 && p.tx[i].history[0] != p.tx[chosen].history[0]) ||
-            (attempt_count == 2 && p.tx[i].history[1] != p.tx[chosen].history[1]) ||
+            (attempt_count >= 2 && p.tx[i].history[1] != p.tx[chosen].history[1]) ||
+            (attempt_count >= 3 && p.tx[i].retries[0] != p.tx[chosen].retries[0]) ||
+            (attempt_count == 4 && p.tx[i].retries[1] != p.tx[chosen].retries[1]) ||
             m.mode != ORDERED || m.flow != first.flow || m.seq <= first.seq || m.seq - first.seq != count ||
             p.tx[i].ticket <= p.tx[chosen].ticket || p.tx[i].ticket - p.tx[chosen].ticket != count { break }
         size += 2 + p.tx[i].data.len()
