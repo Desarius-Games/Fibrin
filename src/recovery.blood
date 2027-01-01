@@ -12,10 +12,19 @@ priv fn isolated_send(p: Peer) -> bool {
     count == 1
 }
 
+// Shorten only the first deadline after a long, uniform run. A late
+// original ACK, changed delay or idle gap restores the normal margin.
+priv fn first_delay(p: Peer) -> u64 {
+    if p.stable_rtt >= 32 && p.variation <= 2 && p.srtt >= 50 && p.srtt < p.rto {
+        return p.srtt + 2 * p.variation + 1
+    }
+    p.rto
+}
+
 // Only the final isolated datagram on a measured path gets extra repair opportunities
 // It still consumes the same congestion window and pacing budget as all other retries
 priv fn retry_delay(p: Peer, tries: u64) -> u64 {
-    if tries == 0 { return p.rto }
+    if tries == 0 { return first_delay(p) }
     if p.srtt == 0 { return std.num.min(2000, p.rto << std.num.min(tries, 4)) }
     if tries == 1 { return p.rto }
     if !isolated_send(p) { return std.num.min(2000, p.rto << std.num.min(tries - 1, 4)) }

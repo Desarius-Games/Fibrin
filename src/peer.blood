@@ -26,15 +26,19 @@ priv struct Slot {
 @derive(Copy)
 priv struct Lane {
     priority: u8 = NORMAL
-    ttl: u64 = EPHEMERAL_AGE
-    served: u64 = 0
-    split: Transfer = Transfer {}
+    ttl: u8 = 250
     joining: bool = false
+    served: u64 = 0
     ordered: u64 = 0
     unordered: u64 = 0
     delivered: u64 = 0
     floor: u64 = 0
-    seen: [u64; 4] = [0; 4]
+}
+
+// Only unordered gaps need a bitmap. In-order delivery advances the floor directly.
+@derive(Copy)
+priv struct Window {
+    bits: [u64; 4] = [0; 4]
 }
 
 @derive(Copy)
@@ -48,6 +52,7 @@ pub struct Peer {
     scheduled: bool = false
     controls: bool = false
     receive_turn: u8 = 0
+    stable_rtt: u8 = 0
     negotiated: bool = false
     features: u16 = 3
     limit: u64 = 1200
@@ -71,6 +76,8 @@ pub struct Peer {
     rx_expiry: u64 = std.u64.MAX
     tx_expiry: u64 = std.u64.MAX
     lanes: [Lane; 8] = [Lane {}; 8]
+    windows: Vec<Window> = []
+    transfers: Vec<Transfer> = []
     tx: Vec<Slot> = []
     rx: Vec<Slot> = []
     pool: Vec<Vec<u8>> = []
@@ -115,7 +122,7 @@ pub fn Peer.advance(mut p: Peer, now: u64) -> i32 {
         p.burst = 0
         p.tx_cursor = std.u64.MAX
         if p.path.active { advance_path(mut p, now) }
-        if now - p.now >= 5000 { p.trim() }
+        if now - p.now >= 5000 { p.stable_rtt = 0; p.trim() }
         p.now = now
         if now >= p.rx_expiry || now >= p.tx_expiry { return expire_peer(mut p) }
     }
@@ -293,10 +300,35 @@ priv fn attempt(s: Slot, i: u64) -> u64 {
     if i < 2 { s.packets[i] } else { s.retries[i - 2] }
 }
 
-priv fn Peer.confirm(mut p: Peer, first: u64, last: u64) -> i32 {
+priv fn update_rtt(mut srtt: u64, mut variation: u64, mut rto: u64, mut stable: u8, elapsed: u64) {
+    let sample = std.num.clamp(elapsed, 1, 10000)
+    if sample != srtt || elapsed == 0 {
+        stable = 0
+    } else if stable < 32 { stable += 1 }
+    if srtt == 0 {
+        srtt = sample
+        variation = sample / 2
+    } else {
+        let diff = std.num.max(sample, srtt) - std.num.min(sample, srtt)
+        variation = (3 * variation + diff + 2) / 4
+        srtt = (srtt * 7 + sample + 4) / 8
+    }
+    rto = std.num.clamp(srtt + std.num.max(15, 4 * variation), 50, 2000)
+}
+
+priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     if last < first || last > p.packet { return BAD }
     if p.tx_count == 0 { return 1 }
     p.tx_cursor = std.u64.MAX
+    if p.tx_count == 1 && p.tx[0].live && p.tx[0].tries == 1 && p.tx[0].stride == 0 &&
+        p.tx[0].id == 0 && p.tx[0].packets[0] >= first && p.tx[0].packets[0] <= last {
+        p.tx[0].live = false
+        p.tx_count = 0
+        p.tx_free = 0
+        p.confirmed += 1
+        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, p.now - p.tx[0].initial)
+        return 1
+    }
     let sampled: u64 = 0
     let index: u64 = 0
     for s in mut p.tx {
@@ -311,30 +343,24 @@ priv fn Peer.confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 p.tx_free = std.num.min(p.tx_free, slot)
                 if s.stride != 0 {
                     let f = s.msg.flow.to_u64()
-                    p.lanes[f].split.remaining -= 1
-                    if p.lanes[f].split.remaining == 0 {
+                    p.transfers[f].remaining -= 1
+                    if p.transfers[f].remaining == 0 {
                         p.splits -= 1
                         p.confirmed += 1
-                        if s.id != 0 { p.outcomes.push(transfer_result(p.lanes[f].split, s.msg.flow, 0)) }
+                        if s.id != 0 { p.outcomes.push(transfer_result(p.transfers[f], s.msg.flow, 0)) }
                     }
                 } else {
                     if s.id != 0 { p.outcomes.push(receipt_for(s, 0)) }
                     p.confirmed += 1
                 }
                 // Distinct transmission numbers make a late ACK for the original unambiguous
-                if i + 1 < s.tries { p.spurious += 1 }
+                if i + 1 < s.tries {
+                    p.spurious += 1
+                    p.stable_rtt = 0
+                }
                 if i == 0 && sampled != number {
                     sampled = number
-                    let sample = std.num.clamp(p.now - s.initial, 1, 10000)
-                    if p.srtt == 0 {
-                        p.srtt = sample
-                        p.variation = sample / 2
-                    } else {
-                        let diff = std.num.max(sample, p.srtt) - std.num.min(sample, p.srtt)
-                        p.variation = (3 * p.variation + diff + 2) / 4
-                        p.srtt = (p.srtt * 7 + sample + 4) / 8
-                    }
-                    p.rto = std.num.clamp(p.srtt + std.num.max(15, 4 * p.variation), 50, 2000)
+                    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, p.now - s.initial)
                 }
                 break
             }
@@ -348,19 +374,26 @@ priv fn Peer.confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     1
 }
 
-priv fn lane_has(lane: Lane, seq: u64) -> bool {
+priv fn lane_has(p: Peer, f: u64, seq: u64) -> bool {
+    if f >= p.windows.len() { return false }
     let mask = 1u64 << (seq % 64)
-    (lane.seen[(seq / 64) % 4] & mask) != 0
+    (p.windows[f].bits[(seq / 64) % 4] & mask) != 0
 }
 
-priv fn lane_mark(mut lane: Lane, seq: u64) {
-    let index = (seq / 64) % 4
-    lane.seen[index] = lane.seen[index] | (1u64 << (seq % 64))
-    while lane.floor < std.u64.MAX && lane_has(lane, lane.floor + 1) {
-        lane.floor += 1
-        let i = (lane.floor / 64) % 4
-        lane.seen[i] = lane.seen[i] ^ (1u64 << (lane.floor % 64))
+priv fn lane_mark(mut p: Peer, f: u64, seq: u64) {
+    if seq - 1 == p.lanes[f].floor {
+        p.lanes[f].floor = seq
+        if f >= p.windows.len() { return }
+        while p.lanes[f].floor < std.u64.MAX && lane_has(p, f, p.lanes[f].floor + 1) {
+            p.lanes[f].floor += 1
+            let i = (p.lanes[f].floor / 64) % 4
+            p.windows[f].bits[i] = p.windows[f].bits[i] ^ (1u64 << (p.lanes[f].floor % 64))
+        }
+        return
     }
+    while p.windows.len() <= f { p.windows.push(Window {}) }
+    let i = (seq / 64) % 4
+    p.windows[f].bits[i] = p.windows[f].bits[i] | (1u64 << (seq % 64))
 }
 
 pub fn Peer.input(mut p: Peer, wire: [u8]) -> i32 {
@@ -397,13 +430,21 @@ priv fn deliver_or_queue(mut p: Peer, m: Message, data: [u8], mut dst: [u8]) -> 
 priv fn receive_compact(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
     let n: u64 = if p.path.active { 14 } else { 10 }
     let marker: u8 = if p.path.active { 128 } else { 192 }
-    if (p.features & COMPACT_RAW) == 0 || wire.len() < n || (wire[0] & 192) != marker { return BAD }
-    let count = ((wire[0] & 7).to_u64() << 8) | wire[1].to_u64()
-    if count > receive_maximum(p) || n + count != wire.len() ||
-        std.bytes.load_u64_le(wire, 2) != p.session { return BAD }
+    if wire.len() < n || (wire[0] & 192) != marker || std.bytes.load_u64_le(wire, 2) != p.session { return BAD }
     let packet: u64 = if p.path.active { std.bytes.load_u32_le(wire, 10).to_u64() } else { 0 }
     if p.path.active && packet == 0 { return BAD }
     let m = Message { mode: RAW, flow: (wire[0] >> 3) & 7 }
+    let high = wire[0] & 7
+    if high == 5 {
+        if (p.features & COMPACT_STATE) == 0 || wire.len() < n + 5 { return BAD }
+        high = wire[n]
+        m.mode = SEQUENCED
+        m.seq = std.bytes.load_u32_le(wire, n + 1).to_u64()
+        if m.seq == 0 { return BAD }
+        n += 5
+    } else if (p.features & COMPACT_RAW) == 0 { return BAD }
+    let count = (high.to_u64() << 8) | wire[1].to_u64()
+    if count > receive_maximum(p) || n + count != wire.len() { return BAD }
     let status = deliver_or_queue(mut p, m, wire[n..], mut dst)
     if status == 1 && p.path.active {
         p.ack(packet)
@@ -416,6 +457,7 @@ priv fn Peer.ingest_packet(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
     if p.closed { return CLOSED }
     if wire.len() > p.receive_limit { return BAD }
     if !wire.is_empty() && (wire[0] & 128) != 0 { return receive_compact(mut p, wire, mut dst) }
+    if wire.len() >= 4 && (wire[3] & 191) == 8 { return receive_map(mut p, wire) }
     let credit = p.path.active && wire.len() > 3 && (wire[3] == 0 || wire[3] == 64)
     if credit && wire.len() < 27 { return BAD }
     let end = if credit { wire.len() - CREDIT_BYTES } else { wire.len() }
@@ -429,7 +471,7 @@ priv fn Peer.ingest_packet(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
     }
     if (frame.msg.mode == GROUP && (p.features & GROUPS) == 0) ||
         (frame.msg.mode != 0 && frame.first != 0 && (p.features & TRAILERS) == 0) { return BAD }
-    if frame.msg.mode == 0 { return p.confirm(frame.first, frame.last) }
+    if frame.msg.mode == 0 { return confirm(mut p, frame.first, frame.last) }
     let data = wire[frame.start..frame.end]
     if frame.msg.mode != GROUP && frame.msg.mode != PART && data.len() > receive_maximum(p) { return BAD }
     if frame.msg.mode == DELTA && (p.features & DELTAS) == 0 { return BAD }
@@ -450,7 +492,7 @@ priv fn Peer.ingest_packet(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
         if p.path.active { p.path.hold = 0 }
     }
     // decode validated the ACK range before any delivery was possible.
-    if frame.first != 0 { let _ = p.confirm(frame.first, frame.last) }
+    if frame.first != 0 { let _ = confirm(mut p, frame.first, frame.last) }
     status
 }
 
@@ -539,7 +581,7 @@ priv fn receive_data(mut p: Peer, m: Message, data: [u8]) -> i32 {
         if seq > floor && seq - floor > 256 { return BLOCK }
         head = seq > floor && seq - floor == 1
         let known = seq <= floor
-        if m.mode == UNORDERED { known = known || lane_has(p.lanes[f], seq) }
+        if m.mode == UNORDERED { known = known || lane_has(p, f, seq) }
         if p.rx_count != 0 && (m.mode == ORDERED || p.lanes[f].joining) {
             for s in p.rx {
                 if s.live && s.msg.flow == m.flow && s.msg.mode == m.mode && s.msg.seq == seq {
@@ -573,7 +615,7 @@ priv fn receive_data(mut p: Peer, m: Message, data: [u8]) -> i32 {
     let replacing = index < p.rx.len() && p.rx[index].live
     accept_rx(mut p, m, replacing)
     put(mut p.rx, index, m, data, p.serial, p.now)
-    if m.mode == UNORDERED { lane_mark(mut p.lanes[f], seq) }
+    if m.mode == UNORDERED { lane_mark(mut p, f, seq) }
     1
 }
 
@@ -725,15 +767,22 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         if p.packet == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
         if p.tx[chosen].tries >= 16 { return stop_peer(mut p, STOP_RETRIES) }
         let m = p.tx[chosen].msg
-        compact = m.mode == RAW && (p.features & COMPACT_RAW) != 0 && p.acks.is_empty() &&
-            (!p.path.active || p.packet < 4294967295)
+        compact = p.acks.is_empty() && (!p.path.active || p.packet < 4294967295) &&
+            ((m.mode == RAW && (p.features & COMPACT_RAW) != 0) ||
+             (m.mode == SEQUENCED && (p.features & COMPACT_STATE) != 0 && m.key == 0 &&
+              m.generation == 0 && m.seq <= 4294967295))
         let prefix: u64 = if compact {
-            if p.path.active { 14 } else { 10 }
+            let base: u64 = if p.path.active { 14 } else { 10 }
+            if m.mode == SEQUENCED { base + 5 } else { base }
         } else { header_size(m.mode, wide(p.packet + 1, m.seq)) }
         size = prefix + p.tx[chosen].data.len()
     }
     // A due data frame may carry one pending ACK without delaying either
     if !p.acks.is_empty() && ((p.features & TRAILERS) == 0 || size == 0 || size + 5 > room || wide(p.acks[0].first, 0)) {
+        if p.acks.len() > 1 {
+            let mapped = write_map(mut p, mut dst)
+            if mapped > 0 { return mapped }
+        }
         if room < header_size(0, wide(p.acks[0].first, 0)) { return SHORT }
         let .Some(a) = p.acks.try_remove(0) else { return BAD }
         let n = write_prefix(mut dst, p.session, a.first, Message {})
@@ -779,7 +828,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
             p.queue_samples += 1
         }
         p.tx[i].tries += 1
-        if p.tx[i].stride != 0 { p.lanes[p.tx[i].msg.flow.to_u64()].split.attempts += 1 }
+        if p.tx[i].stride != 0 { p.transfers[p.tx[i].msg.flow.to_u64()].attempts += 1 }
         p.tx[i].sent = p.now
         p.tx[i].skips = 0
         p.tx[i].highest = p.packet
@@ -795,6 +844,9 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
     }
     if compact {
         let packet: u64 = if p.path.active { p.packet } else { 0 }
+        if p.tx[chosen].msg.mode == SEQUENCED {
+            return write_state(mut dst, p.session, packet, p.tx[chosen].msg, p.tx[chosen].data)
+        }
         return write_compact(mut dst, p.session, packet, p.tx[chosen].msg.flow, p.tx[chosen].data)
     }
     let n = if count == 1 {
@@ -916,6 +968,7 @@ pub fn Peer.stat(p: Peer, index: u32) -> u64 {
         51 => if p.search.suspect { 1 } else { 0 },
         52 => if p.path.active { p.packet - p.path.history.len() } else { 0 },
         53 => p.tx_count,
+        54 => first_delay(p),
         _ => std.u64.MAX,
     }
 }
@@ -926,6 +979,7 @@ priv fn Peer.reserved(p: Peer) -> u64 {
         (p.keys_in.cap() + p.keys_out.cap()) * std.mem.size_of<StateHead>() +
         p.refreshes.cap() * std.mem.size_of<Message>() +
         p.acks.cap() * std.mem.size_of<Ack>() + p.outcomes.cap() * std.mem.size_of<Receipt>()
+    n += p.windows.cap() * std.mem.size_of<Window>() + p.transfers.cap() * std.mem.size_of<Transfer>()
     n += p.path.history.cap() * std.mem.size_of<Flight>()
     n += p.pool.cap() * std.mem.size_of<Vec<u8>>()
     for storage in p.pool { n += storage.cap() }

@@ -85,6 +85,22 @@ priv fn write_compact(mut dst: [u8], session: u64, packet: u64, flow: u8, data: 
     (n + data.len()).to_i32()
 }
 
+// The high length codes 5..7 cannot occur in a compact RAW datagram.
+// Code 5 carries an implicit key and generation of zero, plus the 32-bit
+// application version. A paced path keeps its packet number at offset 10.
+priv fn write_state(mut dst: [u8], session: u64, packet: u64, m: Message, data: [u8]) -> i32 {
+    let n: u64 = if packet == 0 { 10 } else { 14 }
+    let marker: u8 = if packet == 0 { 192 } else { 128 }
+    dst[0] = marker | (m.flow << 3) | 5
+    dst[1] = (data.len() & 255).to_u8()
+    std.bytes.store_u64_le_slice(mut dst, 2, session)
+    if packet != 0 { std.bytes.store_u32_le_slice(mut dst, 10, packet.to_u32()) }
+    dst[n] = (data.len() >> 8).to_u8()
+    std.bytes.store_u32_le_slice(mut dst, n + 1, m.seq.to_u32())
+    let _ = std.slice.copy_from(mut dst[n + 5..], data)
+    (n + 5 + data.len()).to_i32()
+}
+
 @derive(Copy)
 priv struct Frame {
     msg: Message

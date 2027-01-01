@@ -51,8 +51,8 @@ priv fn stop_peer(mut p: Peer, reason: u8) -> i32 {
         for s in p.tx {
             if s.live && s.id != 0 && s.stride == 0 { p.outcomes.push(receipt_for(s, reason)) }
         }
-        for f in 0..8u64 {
-            let t = p.lanes[f].split
+        for f in 0..p.transfers.len() {
+            let t = p.transfers[f]
             if t.remaining > 0 && t.id != 0 { p.outcomes.push(transfer_result(t, f.to_u8(), reason)) }
         }
     }
@@ -114,6 +114,14 @@ priv fn expire_peer(mut p: Peer) -> i32 {
 // Drop only empty caches. Sequence floors and generation history survive trimming
 pub fn Peer.trim(mut p: Peer) {
     p.pool = []
+    if p.splits == 0 { p.transfers = [] }
+    if !p.windows.is_empty() {
+        let pending: u64 = 0
+        for window in p.windows {
+            for word in window.bits { pending = pending | word }
+        }
+        if pending == 0 { p.windows = [] }
+    }
     if p.path.history.is_empty() { p.path.history = [] }
     if p.rx_count == 0 { p.rx = [] }
     if p.acks.is_empty() { p.acks = [] }

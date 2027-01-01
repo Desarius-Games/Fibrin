@@ -19,8 +19,8 @@ test "a distant fragment cannot alias a received unordered sequence" {
 test "missing parts block one flow only with one completion and one later repair" {
     let a = Peer.open(1)
     let b = Peer.open(1)
-    a.features = FEATURES
-    b.features = FEATURES
+    a.features = FRAGMENTS | GROUPS | TRAILERS
+    b.features = FRAGMENTS | GROUPS | TRAILERS
     let body: [u8; 2500] = [66; 2500]
     let w: [u8; 2520] = [0; 2520]
     let lost: [u8; 1200] = [0; 1200]

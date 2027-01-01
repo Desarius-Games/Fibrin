@@ -11,7 +11,7 @@ pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
     if flow >= 8 || priority > BULK || ttl == 0 || ttl > 250 || p.serial != 0 || p.packet != 0 { return BAD }
     p.scheduled = true
     p.lanes[flow.to_u64()].priority = priority
-    p.lanes[flow.to_u64()].ttl = ttl.to_u64()
+    p.lanes[flow.to_u64()].ttl = ttl.to_u8()
     p.controls = false
     for lane in p.lanes {
         if lane.priority == CONTROL { p.controls = true }
@@ -20,7 +20,7 @@ pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
 }
 
 priv fn lifetime(p: Peer, m: Message) -> u64 {
-    if m.mode <= UNORDERED { RELIABLE_AGE } else { p.lanes[m.flow.to_u64()].ttl }
+    if m.mode <= UNORDERED { RELIABLE_AGE } else { p.lanes[m.flow.to_u64()].ttl.to_u64() }
 }
 
 priv fn full_admission(p: Peer, flow: u8) -> bool {
