@@ -113,7 +113,7 @@ priv fn receive_part(mut p: Peer, frame: Message, data: [u8]) -> i32 {
             return take_segment(mut p, i, total, stride, offset, data[PART_BYTES..])
         }
     }
-    if p.lanes[f].joining { return BLOCK }
+    if p.joining[f] { return BLOCK }
     let index = receive_slot(p, m, m.seq - floor == 1)
     if index == std.u64.MAX { return BLOCK }
     if p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
@@ -125,13 +125,13 @@ priv fn receive_part(mut p: Peer, frame: Message, data: [u8]) -> i32 {
     p.rx[index].stride = stride
     p.rx[index].mask = [0; 2]
     p.rx[index].missing = (total + stride - 1) / stride
-    p.lanes[f].joining = true
+    p.joining[f] = true
     accept_rx(mut p, m, false)
     take_segment(mut p, index, total, stride, offset, data[PART_BYTES..])
 }
 
 priv fn recycle_join(mut p: Peer, i: u64) {
-    p.lanes[p.rx[i].msg.flow.to_u64()].joining = false
+    p.joining[p.rx[i].msg.flow.to_u64()] = false
     let storage = std.mem.replace(mut p.rx[i].data, Vec.new<u8>())
     p.pool.push(move storage)
 }

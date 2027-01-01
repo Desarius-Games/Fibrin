@@ -175,7 +175,7 @@ pub fn poll_batch(handle: u64, now: u64, kind: u8, mut dst: [u8]) -> i32 {
 // event is safe only when this one input cannot trigger a short wire write.
 // Leave room for an extended ACK and exclude trailers that can wake retries.
 priv fn immediate_event(p: Peer, wire: [u8]) -> bool {
-    if !p.acks.is_empty() || p.search.testing || p.path.active || !p.refreshes.is_empty() { return false }
+    if !p.acks.is_empty() || p.probing || has_path(p) || !p.refreshes.is_empty() { return false }
     if p.tx_count == 0 { return true }
     if (wire[0] & 128) != 0 { return p.next() > p.now }
     let kind = wire[3] & 7
@@ -210,7 +210,7 @@ priv fn finish_ordered(mut p: Peer, count: u64, bytes: u64, size: u64) -> u64 {
 }
 
 priv fn can_bypass(p: Peer) -> bool {
-    p.tx_count == 0 && !p.path.active && !p.scheduled && !p.search.testing && p.acks.is_empty() &&
+    p.tx_count == 0 && !has_path(p) && !p.scheduled && !p.probing && p.acks.is_empty() &&
         p.refreshes.is_empty() && p.burst < 64 && p.packet < std.u64.MAX
 }
 
@@ -288,7 +288,7 @@ priv fn immediate_ack(mut p: Peer, first: u64, count: u64, mut wire: [u8]) -> u6
 // Preflight every group before writing anything. Returning zero delegates
 // all partial, reordered, paced or resource-limited cases to normal ingest.
 priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) -> u64 {
-    if wire.len() < 27 || p.burst >= 64 || (p.features & GROUPS) == 0 || p.path.active || p.search.testing || p.rx_count != 0 ||
+    if wire.len() < 27 || p.burst >= 64 || (p.features & GROUPS) == 0 || has_path(p) || p.probing || p.rx_count != 0 ||
         p.controls || !p.acks.is_empty() || !p.refreshes.is_empty() ||
         (p.tx_count != 0 && p.next() <= p.now) { return 0 }
     let flow = (src[5] >> 3) & 7
@@ -429,7 +429,7 @@ pub fn step(handle: u64, now: u64, incoming: [u8], offers: [u8], mut wire: [u8],
         if result[1] == 0 { status = ingest(mut p[0], offers, false, mut result[1]) }
     }
     if status > 0 && result[2] == 0 && !wire.is_empty() && (p[0].tx_count != 0 || !p[0].acks.is_empty() ||
-        p[0].search.testing || !p[0].refreshes.is_empty()) {
+        p[0].probing || !p[0].refreshes.is_empty()) {
         status = drain_batch(mut p[0], 0, mut wire, mut result[2])
     }
     if status > 0 && p[0].rx_count != 0 && !events.is_empty() {

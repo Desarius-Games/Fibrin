@@ -8,7 +8,7 @@ test "a pacing budget is shared by raw, reliable and control traffic and exposes
     assert offer(3, 1, Profile { supported: 31, required: PACING }, mut x) == 24
     assert offer(3, 2, Profile { supported: 31 }, mut y) == 24
     assert a.negotiate(x, y) == 1 && b.negotiate(y, x) == 1
-    assert a.path.active && (a.features & TRAILERS) == 0
+    assert has_path(a) && (a.features & TRAILERS) == 0
     assert a.budget(1000, 28) == BAD && a.budget(12000, 28) == 1
     let body: [u8; 1160] = [9; 1160]
     let w: [u8; 1200] = [0; 1200]
@@ -17,19 +17,19 @@ test "a pacing budget is shared by raw, reliable and control traffic and exposes
     assert a.send(Message { mode: SEQUENCED, seq: 1 }, body) == 1
     assert a.poll(mut w) == 1178 && b.input(w[..1178]) == 1
     assert a.poll(mut w) == 1182 && b.input(w[..1182]) == 1
-    assert a.poll(mut w) == 0 && a.next() == 99 && a.path.inflight == 2416
+    assert a.poll(mut w) == 0 && a.next() == 99 && a.path[0].inflight == 2416
     assert b.poll(mut w[..26]) == SHORT && b.poll(mut w) == 27
     assert a.advance(60) == 1
     w[25] = 255
-    assert a.input(w[..27]) == BAD && a.path.inflight == 2416 && a.pending() == 1
+    assert a.input(w[..27]) == BAD && a.path[0].inflight == 2416 && a.pending() == 1
     w[25] = 246
-    assert a.input(w[..27]) == 1 && a.path.inflight == 0 && a.path.peer_free == 246
-    assert a.pending() == 0 && a.path.acknowledged == 2416 && a.path.rtt == 60
+    assert a.input(w[..27]) == 1 && a.path[0].inflight == 0 && a.path[0].peer_free == 246
+    assert a.pending() == 0 && a.path[0].acknowledged == 2416 && a.path[0].rtt == 60
     assert a.poll(mut w) == 0 && a.next() == 99
     assert a.advance(99) == 1 && a.poll(mut w) == 1190
-    assert a.path.inflight == 1218 && a.path.history.len() == 1
-    assert a.advance(a.next()) == 1 && a.path.inflight == 0 && a.path.loss == 1
-    assert a.next() == std.u64.MAX && a.path.window < 12280 && a.pending() == 0
+    assert a.path[0].inflight == 1218 && a.path[0].history.len() == 1
+    assert a.advance(a.next()) == 1 && a.path[0].inflight == 0 && a.path[0].loss == 1
+    assert a.next() == std.u64.MAX && a.path[0].window < 12280 && a.pending() == 0
 }
 
 test "credit reopens after draining with an old ACK unable to close the window again" {
@@ -47,12 +47,12 @@ test "credit reopens after draining with an old ACK unable to close the window a
         assert a.poll(mut w) == 19 && b.input(w[..19]) == 1
         assert b.poll(mut ack) == 27 && a.input(ack) == 1
     }
-    assert a.path.peer_free == 0 && a.path.inflight == 0 && b.rx_count == 248
+    assert a.path[0].peer_free == 0 && a.path[0].inflight == 0 && b.rx_count == 248
     assert a.send(Message { mode: ORDERED }, b"x") == 1
     assert a.poll(mut w) == 0 && a.next() == 447
     for _ in 0..4 { assert b.event(mut w) == 21 }
-    assert b.poll(mut w) == 27 && a.input(w[..27]) == 1 && a.path.peer_free == 4
-    assert a.input(ack) == 1 && a.path.peer_free == 4
+    assert b.poll(mut w) == 27 && a.input(w[..27]) == 1 && a.path[0].peer_free == 4
+    assert a.input(ack) == 1 && a.path[0].peer_free == 4
     assert a.poll(mut w) == 23 && b.input(w[..23]) == 1
     assert b.poll(mut w) == 27 && a.input(w[..27]) == 1 && a.pending() == 0
 }
@@ -94,9 +94,9 @@ test "size discovery reduces the path after silent loss and confirms it in each 
     w[256] = 0
     assert b.input(w[..900]) == 1 && b.event(mut w) == 0
     assert b.poll(mut w) == 27 && a.input(w[..27]) == 1
-    assert !a.search.testing && a.maximum() == 862 && a.search.verified == 900
+    assert !a.probing && a.maximum() == 862 && a.path[0].search.verified == 900
     assert b.poll(mut w) == 1200 && a.input(w) == 1
-    assert a.poll(mut w) == 27 && b.input(w[..27]) == 1 && b.search.verified == 1200
+    assert a.poll(mut w) == 27 && b.input(w[..27]) == 1 && b.path[0].search.verified == 1200
     let body: [u8; 1160] = [32; 1160]
     assert a.send(Message { mode: RAW }, body[..863]) == LARGE
     assert a.send(Message { mode: ORDERED }, body) == 1
@@ -105,7 +105,7 @@ test "size discovery reduces the path after silent loss and confirms it in each 
     assert a.reprobe() == BLOCK
     assert b.poll(mut w) == 27 && a.input(w[..27]) == 1 && a.reprobe() == 1
     assert a.advance(1000) == 1 && a.poll(mut w) == 1200 && b.input(w) == 1
-    assert b.poll(mut w) == 27 && a.input(w[..27]) == 1 && a.search.verified == 1200
+    assert b.poll(mut w) == 27 && a.input(w[..27]) == 1 && a.path[0].search.verified == 1200
 }
 
 test "all probe sizes fail closed when no route works" {
@@ -124,7 +124,7 @@ test "all probe sizes fail closed when no route works" {
         steps += 1
         assert steps < 80
     }
-    assert a.reason == STOP_PATH && a.search.verified == 0 && a.search.probes == 14
+    assert a.reason == STOP_PATH && a.path[0].search.verified == 0 && a.path[0].search.probes == 14
 }
 
 // A delayed ACK names the emitted packet even when the next search step cannot be written
@@ -152,14 +152,14 @@ test "MTU reduction waits for a successful poll across pacing and short buffers"
             if mode == 3 { assert a.poll(mut w) == 900 }
         }
         if mode != 3 {
-            assert a.search.probes == 2 && a.search.outstanding == 2 && a.search.attempts == 2
+            assert a.path[0].search.probes == 2 && a.path[0].search.outstanding == 2 && a.path[0].search.attempts == 2
             assert a.advance(if mode == 2 { 499 } else { 501 }) == 1 && a.input(ack) == 1
-            assert !a.search.testing && a.search.verified == 1200 && a.limit == 1200
+            assert !a.probing && a.path[0].search.verified == 1200 && a.limit == 1200
         } else {
-            assert a.search.probes == 3 && a.search.outstanding == 3 && a.search.attempts == 1
-            assert a.advance(501) == 1 && a.input(ack) == 1 && a.search.testing && a.search.verified == 0
+            assert a.path[0].search.probes == 3 && a.path[0].search.outstanding == 3 && a.path[0].search.attempts == 1
+            assert a.advance(501) == 1 && a.input(ack) == 1 && a.probing && a.path[0].search.verified == 0
             assert b.advance(502) == 1 && b.input(w[..900]) == 1 && b.poll(mut ack) == 27
-            assert a.advance(503) == 1 && a.input(ack) == 1 && !a.search.testing && a.search.verified == 900
+            assert a.advance(503) == 1 && a.input(ack) == 1 && !a.probing && a.path[0].search.verified == 900
         }
     }
 }

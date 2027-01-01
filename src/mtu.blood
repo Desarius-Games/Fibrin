@@ -4,7 +4,6 @@ pub const DISCOVERY: u16 = 32
 priv const PROBE: u8 = 128
 
 priv struct Search {
-    testing: bool = false
     candidate: u64 = 0
     due: u64 = std.u64.MAX
     outstanding: u64 = 0
@@ -27,21 +26,21 @@ pub fn ceiling(link_mtu: u32, ip: u8, protection: u16, relay: u16) -> i32 {
 }
 
 priv fn start_search(mut p: Peer) {
-    p.search.testing = true
-    p.search.candidate = p.receive_limit
-    p.path.window = std.num.max(p.path.window, 2 * (p.receive_limit + p.path.overhead))
-    p.search.due = p.now
-    p.search.outstanding = 0
-    p.search.attempts = 0
-    p.search.suspect = false
-    p.search.large_losses = 0
-    p.path.hold = 0
+    p.probing = true
+    p.path[0].search.candidate = p.receive_limit
+    p.path[0].window = std.num.max(p.path[0].window, 2 * (p.receive_limit + p.path[0].overhead))
+    p.path[0].search.due = p.now
+    p.path[0].search.outstanding = 0
+    p.path[0].search.attempts = 0
+    p.path[0].search.suspect = false
+    p.path[0].search.large_losses = 0
+    p.path[0].hold = 0
 }
 
 pub fn Peer.reprobe(mut p: Peer) -> i32 {
     if p.closed { return CLOSED }
-    if (p.features & DISCOVERY) == 0 { return INCOMPATIBLE }
-    if p.search.testing || p.path.inflight != 0 { return BLOCK }
+    if (p.features & DISCOVERY) == 0 || !has_path(p) { return INCOMPATIBLE }
+    if p.probing || p.path[0].inflight != 0 { return BLOCK }
     for s in p.tx {
         if s.live { return BLOCK }
     }
@@ -50,14 +49,14 @@ pub fn Peer.reprobe(mut p: Peer) -> i32 {
 }
 
 priv fn search_feedback(mut p: Peer, first: u64, last: u64) {
-    if !p.search.testing || p.search.outstanding < first || p.search.outstanding > last { return }
-    p.limit = p.search.candidate
-    p.search.testing = false
-    p.search.verified = p.limit
-    p.search.due = std.u64.MAX
-    p.search.outstanding = 0
-    p.path.window = std.num.min(p.path.window, 10 * (p.limit + p.path.overhead))
-    p.path.hold = 0
+    if !p.probing || p.path[0].search.outstanding < first || p.path[0].search.outstanding > last { return }
+    p.limit = p.path[0].search.candidate
+    p.probing = false
+    p.path[0].search.verified = p.limit
+    p.path[0].search.due = std.u64.MAX
+    p.path[0].search.outstanding = 0
+    p.path[0].window = std.num.min(p.path[0].window, 10 * (p.limit + p.path[0].overhead))
+    p.path[0].hold = 0
 }
 
 priv fn probe_input(p: Peer, frame: Frame, data: [u8]) -> i32 {
@@ -68,10 +67,10 @@ priv fn probe_input(p: Peer, frame: Frame, data: [u8]) -> i32 {
 }
 
 priv fn probe_send(mut p: Peer, mut dst: [u8]) -> i32 {
-    if p.now < p.search.due { return 0 }
-    let reduce = p.search.attempts >= 2
-    if reduce && p.search.candidate == 256 { return stop_peer(mut p, STOP_PATH) }
-    let n = if reduce { std.num.max(256, p.search.candidate * 3 / 4) } else { p.search.candidate }
+    if p.now < p.path[0].search.due { return 0 }
+    let reduce = p.path[0].search.attempts >= 2
+    if reduce && p.path[0].search.candidate == 256 { return stop_peer(mut p, STOP_PATH) }
+    let n = if reduce { std.num.max(256, p.path[0].search.candidate * 3 / 4) } else { p.path[0].search.candidate }
     if dst.len() < n { return SHORT }
     if p.packet == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
     if !paced(mut p, n, false, true) { return 0 }
@@ -82,12 +81,12 @@ priv fn probe_send(mut p: Peer, mut dst: [u8]) -> i32 {
     dst[prefix] = PROBE
     for i in prefix + 1..n { dst[i] = 0 }
     // Keep the previous packet and size together until a complete probe is emitted
-    p.search.candidate = n
-    if reduce { p.search.attempts = 0 }
-    p.search.probes += 1
-    p.search.attempts += 1
-    p.search.outstanding = p.packet
-    p.search.due = p.now + std.num.clamp(2 * p.path.rtt, 250, 2000)
+    p.path[0].search.candidate = n
+    if reduce { p.path[0].search.attempts = 0 }
+    p.path[0].search.probes += 1
+    p.path[0].search.attempts += 1
+    p.path[0].search.outstanding = p.packet
+    p.path[0].search.due = p.now + std.num.clamp(2 * p.path[0].rtt, 250, 2000)
     p.burst += 1
     n.to_i32()
 }

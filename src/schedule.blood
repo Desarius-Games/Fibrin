@@ -10,21 +10,21 @@ pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
     if p.closed { return CLOSED }
     if flow >= 8 || priority > BULK || ttl == 0 || ttl > 250 || p.serial != 0 || p.packet != 0 { return BAD }
     p.scheduled = true
-    p.lanes[flow.to_u64()].priority = priority
-    p.lanes[flow.to_u64()].ttl = ttl.to_u8()
+    p.priority[flow.to_u64()] = priority
+    p.ttl[flow.to_u64()] = ttl.to_u8()
     p.controls = false
-    for lane in p.lanes {
-        if lane.priority == CONTROL { p.controls = true }
+    for value in p.priority {
+        if value == CONTROL { p.controls = true }
     }
     1
 }
 
 priv fn lifetime(p: Peer, m: Message) -> u64 {
-    if m.mode <= UNORDERED { RELIABLE_AGE } else { p.lanes[m.flow.to_u64()].ttl.to_u64() }
+    if m.mode <= UNORDERED { RELIABLE_AGE } else { p.ttl[m.flow.to_u64()].to_u64() }
 }
 
 priv fn full_admission(p: Peer, flow: u8) -> bool {
-    !p.scheduled || p.lanes[flow.to_u64()].priority == CONTROL
+    !p.scheduled || p.priority[flow.to_u64()] == CONTROL
 }
 
 // One turn in eight serves the least recently visited ready lane
@@ -37,8 +37,8 @@ priv fn precedes(p: Peer, candidate: u64, chosen: u64) -> bool {
         if (p.packet & 7) == 7 && p.lanes[i].served != p.lanes[j].served {
             return p.lanes[i].served < p.lanes[j].served
         }
-        if p.lanes[i].priority != p.lanes[j].priority {
-            return p.lanes[i].priority < p.lanes[j].priority
+        if p.priority[i] != p.priority[j] {
+            return p.priority[i] < p.priority[j]
         }
         let x = p.tx[candidate].born + lifetime(p, a)
         let y = p.tx[chosen].born + lifetime(p, b)

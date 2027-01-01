@@ -6,7 +6,7 @@ namespace fibrin
 pub const ACK_MAP: u16 = 256
 
 priv fn write_map(mut p: Peer, mut dst: [u8]) -> i32 {
-    if p.path.active || (p.features & ACK_MAP) == 0 || p.acks.len() < 2 { return 0 }
+    if has_path(p) || (p.features & ACK_MAP) == 0 || p.acks.len() < 2 { return 0 }
     let base = p.acks[0].first
     let size = header_size(0, wide(base, 0)) + 7
     if dst.len() < size { return 0 }
@@ -31,7 +31,7 @@ priv fn write_map(mut p: Peer, mut dst: [u8]) -> i32 {
 }
 
 priv fn receive_map(mut p: Peer, data: [u8]) -> i32 {
-    if p.path.active || (p.features & ACK_MAP) == 0 || data[0] != 'F' || data[1] != 'B' ||
+    if has_path(p) || (p.features & ACK_MAP) == 0 || data[0] != 'F' || data[1] != 'B' ||
         data[2] != WIRE_VERSION || (data[3] != 8 && data[3] != 72) { return BAD }
     let extended = data[3] == 72
     let size = header_size(0, extended) + 7

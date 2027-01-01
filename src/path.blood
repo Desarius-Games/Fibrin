@@ -13,7 +13,7 @@ priv struct Flight {
 }
 
 priv struct Path {
-    active: bool = false
+    search: Search = Search {}
     maximum_rate: u64 = 100000000
     overhead: u64 = 28
     tokens: u64 = 0
@@ -39,22 +39,27 @@ priv struct Path {
     units: u64 = 1
 }
 
+priv fn has_path(p: Peer) -> bool { !p.path.is_empty() }
+
 priv fn reset_path(mut p: Peer) {
-    p.path.active = true
-    let mtu = p.limit + p.path.overhead
-    p.path.tokens = 2000 * mtu
-    p.path.window = 10 * mtu
-    p.path.threshold = 32 * mtu
-    p.path.rate = std.num.min(p.path.maximum_rate, p.path.window * 10)
+    if p.path.is_empty() {
+        p.path = Vec.with_capacity(1)
+        p.path.push(Path {})
+    }
+    let mtu = p.limit + p.path[0].overhead
+    p.path[0].tokens = 2000 * mtu
+    p.path[0].window = 10 * mtu
+    p.path[0].threshold = 32 * mtu
+    p.path[0].rate = std.num.min(p.path[0].maximum_rate, p.path[0].window * 10)
 }
 
 pub fn Peer.budget(mut p: Peer, bytes_per_second: u64, overhead: u16) -> i32 {
     if p.closed { return CLOSED }
-    if !p.path.active { return INCOMPATIBLE }
+    if !has_path(p) { return INCOMPATIBLE }
     if bytes_per_second < 1024 || bytes_per_second > 100000000 ||
-        overhead < 28 || overhead > 512 || p.serial != 0 || p.packet != 0 || p.path.revision > 0 { return BAD }
-    p.path.maximum_rate = bytes_per_second
-    p.path.overhead = overhead.to_u64()
+        overhead < 28 || overhead > 512 || p.serial != 0 || p.packet != 0 || p.path[0].revision > 0 { return BAD }
+    p.path[0].maximum_rate = bytes_per_second
+    p.path[0].overhead = overhead.to_u64()
     reset_path(mut p)
     1
 }
@@ -87,126 +92,126 @@ priv fn Path.swap_remove_flight(mut path: Path, index: u64) -> bool {
 }
 
 priv fn loss_observed(mut p: Peer, s: Flight) {
-    if (p.features & DISCOVERY) != 0 && !p.search.testing && s.cost >= p.limit * 9 / 10 + p.path.overhead {
-        p.search.large_losses += 1
-        if p.search.large_losses >= 3 { p.search.suspect = true }
+    if (p.features & DISCOVERY) != 0 && !p.probing && s.cost >= p.limit * 9 / 10 + p.path[0].overhead {
+        p.path[0].search.large_losses += 1
+        if p.path[0].search.large_losses >= 3 { p.path[0].search.suspect = true }
     }
-    let mtu = if p.search.testing { p.receive_limit } else { p.limit }
-    mark_loss(mut p.path, s, p.packet, mtu)
+    let mtu = if p.probing { p.receive_limit } else { p.limit }
+    mark_loss(mut p.path[0], s, p.packet, mtu)
 }
 
 priv fn advance_path(mut p: Peer, now: u64) {
-    let max_datagram = if p.search.testing { p.receive_limit } else { p.limit }
-    let room = 2000 * (max_datagram + p.path.overhead)
-    p.path.tokens = std.num.min(room, p.path.tokens + std.num.min(now - p.now, 10000) * p.path.rate)
-    if now < p.path.timeout { return }
-    p.path.timeout = std.u64.MAX
-    let i = p.path.history.len()
+    let max_datagram = if p.probing { p.receive_limit } else { p.limit }
+    let room = 2000 * (max_datagram + p.path[0].overhead)
+    p.path[0].tokens = std.num.min(room, p.path[0].tokens + std.num.min(now - p.now, 10000) * p.path[0].rate)
+    if now < p.path[0].timeout { return }
+    p.path[0].timeout = std.u64.MAX
+    let i = p.path[0].history.len()
     while i > 0 {
         i -= 1
-        let s = p.path.history[i]
+        let s = p.path[0].history[i]
         if s.end > now {
-            p.path.timeout = std.num.min(p.path.timeout, s.end)
+            p.path[0].timeout = std.num.min(p.path[0].timeout, s.end)
         } else {
             loss_observed(mut p, s)
-            retire(mut p.path, i, s)
+            retire(mut p.path[0], i, s)
         }
     }
 }
 
 // Feedback accounts every transmission once, including snapshots and retries
 priv fn path_feedback(mut p: Peer, first: u64, last: u64, revision: u64, free: u64) {
-    if revision > p.path.remote_revision {
-        p.path.peer_free = free
-        p.path.remote_revision = revision
-        p.path.hold = 0
-        if free == 0 { p.path.probe_after = p.now + 200 }
+    if revision > p.path[0].remote_revision {
+        p.path[0].peer_free = free
+        p.path[0].remote_revision = revision
+        p.path[0].hold = 0
+        if free == 0 { p.path[0].probe_after = p.now + 200 }
     }
-    let i = p.path.history.len()
+    let i = p.path[0].history.len()
     let newest: u64 = 0
     let sample: u64 = 0
-    let mtu = p.limit + p.path.overhead
-    p.path.timeout = std.u64.MAX
+    let mtu = p.limit + p.path[0].overhead
+    p.path[0].timeout = std.u64.MAX
     while i > 0 {
         i -= 1
-        let s = p.path.history[i]
+        let s = p.path[0].history[i]
         if s.packet >= first && s.packet <= last {
-            p.path.acknowledged += s.cost
-            if !p.search.testing && s.cost >= p.limit * 9 / 10 + p.path.overhead {
-                p.search.large_losses = 0
-                p.search.suspect = false
+            p.path[0].acknowledged += s.cost
+            if !p.probing && s.cost >= p.limit * 9 / 10 + p.path[0].overhead {
+                p.path[0].search.large_losses = 0
+                p.path[0].search.suspect = false
             }
             if s.packet > newest {
                 newest = s.packet
                 sample = std.num.max(1, p.now - s.sent)
             }
-            if s.packet > p.path.epoch {
-                let step = if p.path.window < p.path.threshold { s.cost } else {
-                    std.num.max(1, mtu * s.cost / p.path.window)
+            if s.packet > p.path[0].epoch {
+                let step = if p.path[0].window < p.path[0].threshold { s.cost } else {
+                    std.num.max(1, mtu * s.cost / p.path[0].window)
                 }
-                p.path.window = std.num.min(256 * mtu, p.path.window + step)
+                p.path[0].window = std.num.min(256 * mtu, p.path[0].window + step)
             }
-            retire(mut p.path, i, s)
+            retire(mut p.path[0], i, s)
         } else if last > s.packet && last - s.packet >= 3 {
             loss_observed(mut p, s)
-            retire(mut p.path, i, s)
+            retire(mut p.path[0], i, s)
         } else {
-            p.path.timeout = std.num.min(p.path.timeout, s.end)
+            p.path[0].timeout = std.num.min(p.path[0].timeout, s.end)
         }
     }
     if sample != 0 {
-        if p.path.rtt == 0 { p.path.rtt = sample } else { p.path.rtt = (p.path.rtt * 7 + sample + 4) / 8 }
-        path_rate(mut p.path)
+        if p.path[0].rtt == 0 { p.path[0].rtt = sample } else { p.path[0].rtt = (p.path[0].rtt * 7 + sample + 4) / 8 }
+        path_rate(mut p.path[0])
     }
 }
 
 priv fn paced(mut p: Peer, size: u64, ack: bool, retry: bool) -> bool {
-    let cost = size + p.path.overhead
+    let cost = size + p.path[0].overhead
     let due = p.now
-    if p.path.tokens < cost * 1000 {
-        due += (cost * 1000 - p.path.tokens + p.path.rate - 1) / p.path.rate
+    if p.path[0].tokens < cost * 1000 {
+        due += (cost * 1000 - p.path[0].tokens + p.path[0].rate - 1) / p.path[0].rate
     }
     if !ack {
-        if p.path.inflight + cost > p.path.window || p.path.history.len() >= 256 {
-            due = std.num.max(due, p.path.timeout)
+        if p.path[0].inflight + cost > p.path[0].window || p.path[0].history.len() >= 256 {
+            due = std.num.max(due, p.path[0].timeout)
         }
-        if !retry && p.path.unacknowledged >= p.path.peer_free && p.now < p.path.probe_after {
-            due = std.num.max(due, p.path.probe_after)
+        if !retry && p.path[0].unacknowledged >= p.path[0].peer_free && p.now < p.path[0].probe_after {
+            due = std.num.max(due, p.path[0].probe_after)
         }
     }
-    p.path.hold = due
+    p.path[0].hold = due
     if due == p.now { return true }
-    p.path.stalled += 1
+    p.path[0].stalled += 1
     false
 }
 
 priv fn path_sent(mut p: Peer, size: u64, ack: bool) {
-    let cost = size + p.path.overhead
-    p.path.tokens -= cost * 1000
+    let cost = size + p.path[0].overhead
+    p.path[0].tokens -= cost * 1000
     if ack { return }
-    let delay = std.num.clamp(std.num.max(p.rto, 2 * p.path.rtt), 50, 2000)
-    let s = Flight { packet: p.packet, cost, units: p.path.units, sent: p.now, end: p.now + delay }
-    p.path.history.push(s)
-    p.path.timeout = std.num.min(p.path.timeout, s.end)
-    p.path.inflight += cost
-    p.path.unacknowledged += s.units
-    if p.path.unacknowledged >= p.path.peer_free { p.path.probe_after = p.now + 200 }
-    p.path.units = 1
+    let delay = std.num.clamp(std.num.max(p.rto, 2 * p.path[0].rtt), 50, 2000)
+    let s = Flight { packet: p.packet, cost, units: p.path[0].units, sent: p.now, end: p.now + delay }
+    p.path[0].history.push(s)
+    p.path[0].timeout = std.num.min(p.path[0].timeout, s.end)
+    p.path[0].inflight += cost
+    p.path[0].unacknowledged += s.units
+    if p.path[0].unacknowledged >= p.path[0].peer_free { p.path[0].probe_after = p.now + 200 }
+    p.path[0].units = 1
 }
 
 priv fn credit_ack(mut p: Peer, mut dst: [u8]) -> i32 {
-    if p.path.revision == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
+    if p.path[0].revision == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
     let size = header_size(0, wide(p.acks[0].first, 0)) + CREDIT_BYTES
     if dst.len() < size { return SHORT }
     if !paced(mut p, size, true, false) { return 0 }
     let .Some(a) = p.acks.try_remove(0) else { return BAD }
     let n = write_prefix(mut dst, p.session, a.first, Message {})
     dst[n - 1] = (a.last - a.first).to_u8()
-    p.path.last_ack = a.last
-    p.path.revision += 1
-    p.path.advertised = 248 - std.num.min(248, p.rx_count)
-    std.bytes.store_u64_le_slice(mut dst, n, p.path.revision)
-    std.bytes.store_u16_le_slice(mut dst, n + 8, p.path.advertised.to_u16())
+    p.path[0].last_ack = a.last
+    p.path[0].revision += 1
+    p.path[0].advertised = 248 - std.num.min(248, p.rx_count)
+    std.bytes.store_u64_le_slice(mut dst, n, p.path[0].revision)
+    std.bytes.store_u16_le_slice(mut dst, n + 8, p.path[0].advertised.to_u16())
     p.burst += 1
     size.to_i32()
 }
