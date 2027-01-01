@@ -46,8 +46,8 @@ pub fn Peer.receipt(mut p: Peer) -> Option<Receipt> {
 
 // Terminal results survive until the host drains them, including after a timeout
 priv fn stop_peer(mut p: Peer, reason: u8) -> i32 {
-    if !p.closed {
-        p.closed = true
+    if !p.closed() {
+        p.flags |= FLAG_CLOSED
         p.reason = reason
         if p.tracked == 0 { return CLOSED }
         for s in p.tx {

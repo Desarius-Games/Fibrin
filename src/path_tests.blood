@@ -94,7 +94,7 @@ test "size discovery reduces the path after silent loss and confirms it in each 
     w[256] = 0
     assert b.input(w[..900]) == 1 && b.event(mut w) == 0
     assert b.poll(mut w) == 27 && a.input(w[..27]) == 1
-    assert !a.probing && a.maximum() == 862 && a.path[0].search.verified == 900
+    assert !a.probing() && a.maximum() == 862 && a.path[0].search.verified == 900
     assert b.poll(mut w) == 1200 && a.input(w) == 1
     assert a.poll(mut w) == 27 && b.input(w[..27]) == 1 && b.path[0].search.verified == 1200
     let body: [u8; 1160] = [32; 1160]
@@ -117,7 +117,7 @@ test "all probe sizes fail closed when no route works" {
     assert offer(3, 2, Profile { supported: FEATURES }, mut y) == 24
     assert a.negotiate(x, y) == 1
     let steps: u64 = 0
-    while !a.closed {
+    while !a.closed() {
         assert a.next() < 5000 && a.advance(a.next()) == 1
         let n = a.poll(mut w)
         assert n == 0 || n >= 256 || n == CLOSED
@@ -154,14 +154,32 @@ test "MTU reduction waits for a successful poll across pacing and short buffers"
         if mode != 3 {
             assert a.path[0].search.probes == 2 && a.path[0].search.outstanding == 2 && a.path[0].search.attempts == 2
             assert a.advance(if mode == 2 { 499 } else { 501 }) == 1 && a.input(ack) == 1
-            assert !a.probing && a.path[0].search.verified == 1200 && a.limit == 1200
+            assert !a.probing() && a.path[0].search.verified == 1200 && a.limit == 1200
         } else {
             assert a.path[0].search.probes == 3 && a.path[0].search.outstanding == 3 && a.path[0].search.attempts == 1
-            assert a.advance(501) == 1 && a.input(ack) == 1 && a.probing && a.path[0].search.verified == 0
+            assert a.advance(501) == 1 && a.input(ack) == 1 && a.probing() && a.path[0].search.verified == 0
             assert b.advance(502) == 1 && b.input(w[..900]) == 1 && b.poll(mut ack) == 27
-            assert a.advance(503) == 1 && a.input(ack) == 1 && !a.probing && a.path[0].search.verified == 900
+            assert a.advance(503) == 1 && a.input(ack) == 1 && !a.probing() && a.path[0].search.verified == 900
         }
     }
+}
+
+test "precision credits cannot shorten a negotiated byte hold" {
+    let p = Peer.open(722)
+    let x: [u8; 24] = [0; 24]
+    let y: [u8; 24] = [0; 24]
+    assert offer(722, 1, Profile { supported: 31, required: PACING }, mut x) == 24
+    assert offer(722, 2, Profile { supported: 31 }, mut y) == 24
+    assert p.negotiate(x, y) == 1 && p.budget(12000, 28) == 1
+    let body: [u8; 1160] = [9; 1160]
+    let w: [u8; 1200] = [0; 1200]
+    assert p.advance_ns(0) == 1
+    for _ in 0..3 { assert p.send(Message { mode: RAW }, body) == 1 }
+    assert p.poll(mut w) > 0 && p.poll(mut w) > 0 && p.poll(mut w) == 0
+    let due = p.next_ns()
+    assert due > 1000000 && due == p.next() * 1000000 && p.offer_at_ns() == 0
+    assert p.advance_ns(500000) == 1 && p.burst == 0
+    assert p.poll(mut w) == 0 && p.next_ns() == due
 }
 
 // SPDX-License-Identifier: MPL-2.0

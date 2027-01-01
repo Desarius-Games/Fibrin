@@ -61,7 +61,7 @@ test "lost ACKs, bounded retry and no RTT sample from a retransmitted message" {
     assert a.poll(mut buf) == 0
     assert a.send(Message { mode: ORDERED }, b"no peer") == 1
     let sends: u64 = 0
-    while !a.closed {
+    while !a.closed() {
         let r = a.advance(a.next())
         assert r == 1 || r == CLOSED
         if a.poll(mut buf) > 0 { sends += 1 }

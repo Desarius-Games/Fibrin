@@ -44,7 +44,7 @@ priv fn drain_batch(mut p: Peer, kind: u8, mut dst: [u8], mut at: u64) -> i32 {
 // Leave room for an extended ACK and exclude trailers that can wake retries.
 @inline(always)
 priv fn immediate_event(p: Peer, wire: [u8]) -> bool {
-    if !p.acks.is_empty() || p.probing || has_path(p) || has_refresh(p) { return false }
+    if !p.acks.is_empty() || p.probing() || has_path(p) || has_refresh(p) { return false }
     if p.tx_count == 0 { return true }
     if (wire[0] & 128) == 0 {
         let kind = wire[3] & 135
@@ -91,8 +91,8 @@ priv fn finish_ordered(mut p: Peer, count: u64, bytes: u64, size: u64, packets: 
 
 @inline(always)
 priv fn can_bypass(p: Peer) -> bool {
-    p.tx_count == 0 && !has_path(p) && !p.scheduled && !p.probing && p.acks.is_empty() &&
-        !has_refresh(p) && p.burst < 64 && p.packet < std.u64.MAX
+    p.tx_count == 0 && !has_path(p) && !p.scheduled() && !p.probing() && p.acks.is_empty() &&
+        !has_refresh(p) && p.burst < p.burst_limit() && p.packet < std.u64.MAX
 }
 
 @inline(always)
@@ -148,7 +148,7 @@ priv fn free_run(p: Peer, count: u64) -> u64 {
 // Only skip normal scheduling when no older work can run in this tick.
 // The regular queue path still handles early uniform-path repairs.
 priv fn append_ordered(mut p: Peer, src: [u8], mut dst: [u8], mut result: [u64]) -> bool {
-    if p.tx_count >= 127 || p.scheduled || p.probing || has_path(p) || p.burst >= 63 ||
+    if p.tx_count >= 127 || p.scheduled() || p.probing() || has_path(p) || p.burst + 1 >= p.burst_limit() ||
         p.rx_count != 0 || !p.acks.is_empty() || has_refresh(p) ||
         src.len() < 20 || src[1] >= 8 || p.packet == std.u64.MAX { return false }
     let lane = src[1].to_u64()
@@ -213,7 +213,7 @@ priv fn append_ordered(mut p: Peer, src: [u8], mut dst: [u8], mut result: [u64])
 // holes in the queue. Do not move any live slots or bypass retry order.
 // A short free region remains available to the next ordinary admission.
 priv fn queue_run(mut p: Peer, src: [u8]) -> bool {
-    if p.tx_count == 0 || p.scheduled || p.probing || has_path(p) || (p.features & GROUPS) == 0 ||
+    if p.tx_count == 0 || p.scheduled() || p.probing() || has_path(p) || (p.features & GROUPS) == 0 ||
         src.len() < 40 || src[1] >= 8 { return false }
     let lane = src[1].to_u64()
     let floor = ordered_sequence(p, lane)
@@ -265,7 +265,7 @@ priv fn send_run(mut p: Peer, src: [u8], mut dst: [u8]) -> u64 {
         }
         packets += 1
         if count - start < 2 || count > 127 || floor > std.u64.MAX - count || p.serial > std.u64.MAX - count ||
-            p.burst.to_u64() + packets > 64 || p.packet > std.u64.MAX - packets { return 0 }
+            p.burst.to_u64() + packets > p.burst_limit().to_u64() || p.packet > std.u64.MAX - packets { return 0 }
         let size = header_size(GROUP, wide(p.packet + packets, floor + start + 1)) + payload
         needed += 2 + size
         if size > p.limit.to_u64() || needed > dst.len() { return 0 }
@@ -318,8 +318,8 @@ priv fn immediate_ack(mut p: Peer, first: u64, count: u64, mut wire: [u8]) -> u6
 // Preflight every group before writing anything. Returning zero delegates
 // all partial, reordered, paced or resource-limited cases to normal ingest.
 priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) -> u64 {
-    if wire.len() < 27 || p.burst >= 64 || (p.features & GROUPS) == 0 || has_path(p) || p.probing || p.rx_count != 0 ||
-        p.controls || !p.acks.is_empty() || has_refresh(p) ||
+    if wire.len() < 27 || p.burst >= p.burst_limit() || (p.features & GROUPS) == 0 || has_path(p) || p.probing() || p.rx_count != 0 ||
+        p.controls() || !p.acks.is_empty() || has_refresh(p) ||
         (p.tx_count != 0 && (if p.direct { due_at(p.tx[0]) <= p.now } else { p.next() <= p.now })) { return 0 }
     let flow = (src[5] >> 3) & 7
     let floor = lane_state(p, flow.to_u64()).delivered
@@ -378,7 +378,7 @@ priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) 
 // with normal input and preflight all capacities before consuming either.
 @inline(always)
 priv fn single_reliable(mut p: Peer, packet: [u8], mut wire: [u8], mut events: [u8]) -> u64 {
-    if p.rx_count != 0 || p.burst >= 64 || p.serial == std.u64.MAX || packet.len() > p.receive_limit.to_u64() ||
+    if p.rx_count != 0 || p.burst >= p.burst_limit() || p.serial == std.u64.MAX || packet.len() > p.receive_limit.to_u64() ||
         packet.len() < 22 { return 0 }
     let .Some(frame) = short_reliable(packet, p.session) else { return 0 }
     let data = packet[frame.start..frame.end]
@@ -411,7 +411,7 @@ priv fn matches_run_ack(p: Peer, src: [u8]) -> bool {
 // flush. Only a fresh ordered run can have an outstanding send timer.
 @inline(always)
 priv fn next_immediate(p: Peer) -> u64 {
-    if p.rx_expiry == std.u64.MAX && p.burst < 64 {
+    if p.rx_expiry == std.u64.MAX && p.burst < p.burst_limit() {
         if p.tx_count == 0 { return std.u64.MAX }
         if p.direct { return due_at(p.tx[0]) }
     }
@@ -519,7 +519,7 @@ priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wi
 priv fn finish_step(mut p: Peer, code: i32, mut wire: [u8], mut events: [u8], mut result: [u64]) -> i32 {
     let status = code
     if status > 0 && result[2] == 0 && !wire.is_empty() && (p.tx_count != 0 || !p.acks.is_empty() ||
-        p.probing || has_refresh(p)) {
+        p.probing() || has_refresh(p)) {
         status = drain_batch(mut p, 0, mut wire, mut result[2])
     }
     if status > 0 && p.rx_count != 0 && !events.is_empty() {

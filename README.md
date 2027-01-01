@@ -3,7 +3,7 @@
 [![Built with Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
 
 **A UDP transport library for real-time multiplayer games, written in Blood by [Desarius Games](https://desarius.games/)**<br>
-Blood 0.0.28 · Fibrin 0.3.20 · C ABI 3 · Wire protocol 2
+Blood 0.0.28 · Fibrin 0.3.26 · C ABI 3 · Wire protocol 2
 
 [Italiano](README.it.md) · [Build](#build-on-linux) · [Tests](#run-the-core-tests) · [C ABI](#c-interface) · [Ecosystem](#the-desarius-ecosystem) · [Benchmarks](#benchmarks) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
 
@@ -15,7 +15,7 @@ Your application supplies incoming UDP datagrams and a monotonic clock. Fibrin r
 
 **This repository contains the standalone Fibrin core.** Use it under the [Mozilla Public License 2.0](LICENSE) or obtain a [separate commercial agreement](https://desarius.games/licensing/). Other Desarius products and integrations require their own licenses.
 
-**Core 0.3.20 on `main`** · [Change history](CHANGELOG.md) · 49 offline tests passed on Linux x64. This is a development build. The [0.3.6 release candidate](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) has its own downloads. Build the matching library and header together.
+**Core 0.3.26 on `main`** · [Change history](CHANGELOG.md) · 50 offline tests passed on Linux x64. This is a development build. The [0.3.6 release candidate](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) has its own downloads. Build the matching library and header together.
 
 ## Choose a delivery mode
 
@@ -97,12 +97,12 @@ With Blood 0.0.28 installed, run this from the repository root. The tests use in
 (cd src && BLOOD_CPU=generic blood test --release --offline)
 ```
 
-Expect `passed=49 failed=0 skipped=0 refused=0`. Omit `--release` to run the same suite in the Blood VM.
+Expect `passed=50 failed=0 skipped=0 refused=0`. Omit `--release` to run the same suite in the Blood VM.
 
 | File | Tests | What it checks |
 | --- | ---: | --- |
 | [peer_tests.blood](src/peer_tests.blood) | 30 | Ordering, acknowledgments, queue limits, retransmission and buffer reuse |
-| [path_tests.blood](src/path_tests.blood) | 6 | Pacing, flow control, outages and path MTU |
+| [path_tests.blood](src/path_tests.blood) | 7 | Pacing, flow control, path MTU and send credit |
 | [compact_tests.blood](src/compact_tests.blood) | 4 | Profile negotiation, compact datagrams and short output buffers |
 | [fragment_tests.blood](src/fragment_tests.blood) | 4 | Missing fragments, reassembly and isolation between flows |
 | [refresh_tests.blood](src/refresh_tests.blood) | 4 | State refresh requests, old versions and pending events |
@@ -110,12 +110,16 @@ Expect `passed=49 failed=0 skipped=0 refused=0`. Omit `--release` to run the sam
 
 ## C interface
 
-The [package manifest](src/package.blood) names the 21 functions exported by [abi.blood](src/abi.blood). Blood requires an [FFI declaration](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md) for these exports so a game engine can call the compiled library through C ABI 3. Fibrin declares no external C imports or third-party native libraries. The generated header also declares Blood runtime helpers. The library runs inside the host process with its permissions.
+The [package manifest](src/package.blood) names the 23 functions exported by [abi.blood](src/abi.blood). Blood requires an [FFI declaration](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md) for these exports so a game engine can call the compiled library through C ABI 3. Fibrin declares no external C imports or third-party native libraries. The generated header also declares Blood runtime helpers. The library runs inside the host process with its permissions.
 
 - Use the header generated with the library. Check that `fibrin_version()` returns `3` before opening a peer.
 - Keep the handle on the thread that opened it. Once `fibrin_close` succeeds, discard the handle.
 - Keep all buffers valid for the call. Give each writable buffer exclusive access to its memory. It must not overlap any other argument.
 - Use `fibrin_step` to process multiple records. Pass nondecreasing milliseconds and service `fibrin_next` even when the network is quiet.
+
+### Optional nanosecond clock
+
+Before the first send or input, call `fibrin_advance_ns(handle, now_ns)` with a monotonic timestamp. Pass `now_ns / 1000000` to calls that take milliseconds. Keep the same time origin. After processing input or sending data, read `fibrin_next_ns(handle)` again. A value of `UINT64_MAX` means there is no scheduled work on a valid handle.
 
 See [SECURITY.md](SECURITY.md) for private reporting instructions.
 

@@ -4,6 +4,10 @@
 
 The [manifest](src/package.blood) identifies the library version. Host integration notes describe how applications can use the existing core. Host programs and full SDKs are distributed separately. The history starts from the [0.3.6 public baseline](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.26
+
+- Opt into continuous send credit with `fibrin_advance_ns`. Read the next deadline with `fibrin_next_ns`. The millisecond API remains available.
+
 ## 0.3.25 · Host integration with core 0.3.20
 
 - Recheck the application deadline and pending repairs after idle time. Avoid carrying an optional delay into a fresh burst.

@@ -57,8 +57,8 @@ priv fn parse_offer(session: u64, src: [u8]) -> Option<Profile> {
 }
 
 pub fn Peer.negotiate(mut p: Peer, local: [u8], remote: [u8]) -> i32 {
-    if p.closed { return CLOSED }
-    if p.negotiated || p.packet != 0 || p.serial != 0 { return BAD }
+    if p.closed() { return CLOSED }
+    if p.negotiated() || p.packet != 0 || p.serial != 0 { return BAD }
     let .Some(a) = parse_offer(p.session, local) else { return BAD }
     let .Some(b) = parse_offer(p.session, remote) else { return INCOMPATIBLE }
     let accepted = a.supported & b.supported & FEATURES
@@ -75,7 +75,7 @@ pub fn Peer.negotiate(mut p: Peer, local: [u8], remote: [u8]) -> i32 {
     p.features = accepted
     p.limit = std.num.min(a.limit, b.limit)
     p.receive_limit = p.limit
-    p.negotiated = true
+    p.flags |= FLAG_NEGOTIATED
     if (accepted & PACING) != 0 { reset_path(mut p) }
     if (accepted & DISCOVERY) != 0 { start_search(mut p) }
     1

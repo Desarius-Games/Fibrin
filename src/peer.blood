@@ -98,20 +98,18 @@ pub struct Peer {
     // Unpaced peers keep no history, tokens or probe storage.
     path: Vec<Path> = []
     extensions: Vec<Extensions> = []
-    closed: bool = false
+    flags: u8 = 0
     reason: u8 = 0
-    probing: bool = false
     // A dense, untracked ordered run sent in consecutive packets. Valid until
     // a queue change, a retry, or feedback requiring the regular scan.
     direct: bool = false
-    scheduled: bool = false
-    controls: bool = false
     receive_turn: u8 = 0
     stable_rtt: u8 = 0
     rtt_counted: bool = false
-    negotiated: bool = false
-    burst: u8 = 0  // At most 64 packets per tick.
+    burst: u8 = 0  // Spent datagrams. Every wire path charges here.
     splits: u8 = 0 // At most one outbound transfer per flow.
+    offset_ns: u32 = 0
+    carry_ns: u16 = 0
     peaks: Peaks = Peaks {}
     features: u16 = 3
     tx_count: u16 = 0
@@ -237,21 +235,60 @@ priv fn delivered_through(mut p: Peer, f: u64, seq: u64) {
     p.flows[0].others[f - 1].delivered = seq
 }
 
-pub fn Peer.open(session: u64) -> Peer { Peer { session, closed: session == 0 } }
+// Keep the clock and infrequently changed switches in the original
+// peer footprint. These flags are internal and never sent on the wire.
+priv const FLAG_CLOSED: u8 = 1
+priv const FLAG_PROBING: u8 = 2
+priv const FLAG_SCHEDULED: u8 = 4
+priv const FLAG_CONTROLS: u8 = 8
+priv const FLAG_NEGOTIATED: u8 = 16
+priv const FLAG_FINE_CLOCK: u8 = 32
+
+@inline(always)
+pub fn Peer.closed(p: Peer) -> bool { (p.flags & FLAG_CLOSED) != 0 }
+
+@inline(always)
+pub fn Peer.probing(p: Peer) -> bool { (p.flags & FLAG_PROBING) != 0 }
+
+@inline(always)
+pub fn Peer.scheduled(p: Peer) -> bool { (p.flags & FLAG_SCHEDULED) != 0 }
+
+@inline(always)
+pub fn Peer.controls(p: Peer) -> bool { (p.flags & FLAG_CONTROLS) != 0 }
+
+@inline(always)
+pub fn Peer.negotiated(p: Peer) -> bool { (p.flags & FLAG_NEGOTIATED) != 0 }
+
+@inline(always)
+pub fn Peer.fine_clock(p: Peer) -> bool { (p.flags & FLAG_FINE_CLOCK) != 0 }
+
+@inline(always)
+pub fn Peer.burst_limit(p: Peer) -> u8 {
+    if p.fine_clock() { CAPACITY } else { 64 }
+}
+
+pub fn Peer.open(session: u64) -> Peer { Peer { session, flags: if session == 0 { FLAG_CLOSED } else { 0 } } }
 
 @inline(always)
 pub fn Peer.advance(mut p: Peer, now: u64) -> i32 {
-    if p.closed { return CLOSED }
+    if p.closed() { return CLOSED }
     if now < p.now || now > std.u64.MAX - 60000 { return BAD }
     if now != p.now {
-        p.burst = 0
-        p.rtt_counted = false
-        p.tx_cursor = std.u16.MAX
-        if has_path(p) || now - p.now >= 5000 || now >= p.rx_expiry || now >= p.tx_expiry {
-            return advance_extended(mut p, now)
-        }
-        p.now = now
+        if !p.fine_clock() { p.burst = 0 }
+        else { refill(mut p, now, 0) }
+        return advance_tick(mut p, now)
     }
+    1
+}
+
+@inline(always)
+priv fn advance_tick(mut p: Peer, now: u64) -> i32 {
+    p.rtt_counted = false
+    p.tx_cursor = std.u16.MAX
+    if has_path(p) || now - p.now >= 5000 || now >= p.rx_expiry || now >= p.tx_expiry {
+        return advance_extended(mut p, now)
+    }
+    p.now = now
     1
 }
 
@@ -320,9 +357,9 @@ priv fn put(mut slots: Vec<Slot>, index: u64, m: Message, data: [u8], stamp: u64
 // buffer. Zero means no state changed. Fall back to send and poll in that
 // case so priorities, rate limits, retries and short buffers keep working.
 pub fn Peer.try_raw(mut p: Peer, flow: u8, data: [u8], mut dst: [u8]) -> i32 {
-    if p.closed || flow >= 8 || (p.features & COMPACT_RAW) == 0 || has_path(p) ||
-        p.scheduled || p.probing || p.tx_count != 0 || !p.acks.is_empty() ||
-        has_refresh(p) || p.burst >= 64 || p.packet == std.u64.MAX ||
+    if p.closed() || flow >= 8 || (p.features & COMPACT_RAW) == 0 || has_path(p) ||
+        p.scheduled() || p.probing() || p.tx_count != 0 || !p.acks.is_empty() ||
+        has_refresh(p) || p.burst >= p.burst_limit() || p.packet == std.u64.MAX ||
         p.serial == std.u64.MAX || data.len() > p.maximum() || dst.len() < 10 + data.len() { return 0 }
     let n = write_compact(mut dst, p.session, 0, flow, data)
     p.serial += 1
@@ -337,9 +374,9 @@ pub fn Peer.try_raw(mut p: Peer, flow: u8, data: [u8], mut dst: [u8]) -> i32 {
 
 pub fn Peer.send(mut p: Peer, m: Message, data: [u8]) -> i32 {
     p.direct = false
-    if p.closed { return CLOSED }
+    if p.closed() { return CLOSED }
     if !m.valid() || (m.mode == SEQUENCED && m.seq == 0) || (m.mode == RAW && m.seq != 0) { return BAD }
-    if p.probing {
+    if p.probing() {
         p.refused += 1
         return BLOCK
     }
@@ -411,7 +448,7 @@ pub fn Peer.send(mut p: Peer, m: Message, data: [u8]) -> i32 {
     } else {
         p.serial += 1
         let replacing = index < p.tx.len() && p.tx[index].live
-        if p.tx_count == 0 && !p.scheduled {
+        if p.tx_count == 0 && !p.scheduled() {
             p.tx_cursor = 0
         } else if replacing || index < p.tx_cursor.to_u64() || index != p.tx_count.to_u64() {
             p.tx_cursor = std.u16.MAX
@@ -551,6 +588,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     }
     let sampled: u64 = 0
     let index: u64 = 0
+    let scheduled = p.scheduled()
     for s in mut p.tx {
         let slot = index
         index += 1
@@ -596,7 +634,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
             // steady run on a uniform path. Require either current RTT
             // variation or a high peak in the last complete window.
             let variable = (p.variation > 6 || p.peaks.prior > p.srtt + 10) &&
-                p.peaks.prior != 0 && p.stable_rtt < 32 && !p.scheduled &&
+                p.peaks.prior != 0 && p.stable_rtt < 32 && !scheduled &&
                 p.path.is_empty() && s.msg.mode == ORDERED && s.stride == 0 &&
                 p.srtt >= 40 && p.srtt < p.rto
             let elapsed = p.now - s.born
@@ -717,7 +755,7 @@ priv fn receive_compact(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
 }
 
 priv fn Peer.ingest_packet(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
-    if p.closed { return CLOSED }
+    if p.closed() { return CLOSED }
     if wire.len() > p.receive_limit.to_u64() { return BAD }
     if !wire.is_empty() && (wire[0] & 128) != 0 { return receive_compact(mut p, wire, mut dst) }
     if wire.len() >= 4 && (wire[3] & 191) == 8 { return receive_map(mut p, wire) }
@@ -911,7 +949,7 @@ priv fn ready_event(p: Peer, i: u64) -> bool {
 // Once control is explicitly configured, leave eight slots for it on
 // top of the existing per-flow headroom. State replacement costs no slot.
 priv fn receive_capacity(p: Peer, flow: u8) -> u64 {
-    if p.controls && p.flows[0].priority[flow.to_u64()] != CONTROL { 248 } else { 256 }
+    if p.controls() && p.flows[0].priority[flow.to_u64()] != CONTROL { 248 } else { 256 }
 }
 
 priv fn receive_slot(p: Peer, m: Message, head: bool) -> u64 {
@@ -924,7 +962,7 @@ priv fn receive_slot(p: Peer, m: Message, head: bool) -> u64 {
 }
 
 priv fn oldest_event(p: Peer) -> u64 {
-    if p.controls && p.receive_turn != 7 && p.rx_count > 1 {
+    if p.controls() && p.receive_turn != 7 && p.rx_count > 1 {
         let control = p.rx.len()
         for i in 0..p.rx.len() {
             if p.rx[i].live && p.flows[0].priority[p.rx[i].msg.flow.to_u64()] == CONTROL &&
@@ -944,7 +982,7 @@ priv fn oldest_event(p: Peer) -> u64 {
 }
 
 pub fn Peer.event(mut p: Peer, mut dst: [u8]) -> i32 {
-    if p.closed { return CLOSED }
+    if p.closed() { return CLOSED }
     if p.rx_count == 0 { return 0 }
     let chosen = oldest_event(p)
     if chosen == p.rx.len() { return 0 }
@@ -952,7 +990,7 @@ pub fn Peer.event(mut p: Peer, mut dst: [u8]) -> i32 {
     let m = p.rx[chosen].msg
     if m.mode == ORDERED { delivered_through(mut p, m.flow.to_u64(), m.seq) }
     if (p.features & DELTAS) != 0 && state_mode(m.mode) { state_ready(mut p.extensions[0].keys_in, m) }
-    if p.controls { p.receive_turn = (p.receive_turn + 1) & 7 }
+    if p.controls() { p.receive_turn = (p.receive_turn + 1) & 7 }
     release_event(mut p, chosen)
     p.delivered_bytes += p.rx[chosen].data.len()
     p.rx_wait_max = std.num.max(p.rx_wait_max.to_u64(), p.now - p.rx[chosen].born).to_u16()
@@ -969,7 +1007,7 @@ priv fn Peer.group_count(p: Peer, chosen: u64, room: u64, single: u64) -> u64 {
     let attempt_count = p.tx[chosen].tries
     if (p.features & GROUPS) == 0 || first.mode != ORDERED || p.tx[chosen].stride != 0 ||
         attempt_count > 4 || (attempt_count > 0 && p.srtt == 0) { return 1 }
-    if attempt_count >= 2 && (p.scheduled || has_path(p) || p.stable_rtt >= 32 ||
+    if attempt_count >= 2 && (p.scheduled() || has_path(p) || p.stable_rtt >= 32 ||
         (p.peaks.recent <= p.srtt && p.peaks.prior <= p.srtt)) { return 1 }
     if attempt_count >= 3 && p.tx[chosen].skips == 0 { return 1 }
     let size = single + 2
@@ -1017,10 +1055,10 @@ pub fn Peer.poll(mut p: Peer, mut dst: [u8]) -> i32 {
 }
 
 priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
-    if p.closed { return CLOSED }
-    if p.burst >= 64 { return 0 }
+    if p.closed() { return CLOSED }
+    if p.burst >= p.burst_limit() { return 0 }
     if has_path(p) && !p.acks.is_empty() { return credit_ack(mut p, mut dst) }
-    if p.probing { return probe_send(mut p, mut dst) }
+    if p.probing() { return probe_send(mut p, mut dst) }
     if has_refresh(p) && p.acks.is_empty() {
         if has_path(p) && !paced(mut p, 38, false, false) { return 0 }
         return poll_request(mut p, mut dst)
@@ -1034,7 +1072,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         if due_at(p.tx[i]) > p.now { continue }
         if chosen == p.tx.len() {
             chosen = i
-        } else if p.scheduled {
+        } else if p.scheduled() {
             if precedes(p, i, chosen) { chosen = i }
         } else if p.tx[i].ticket < p.tx[chosen].ticket { chosen = i }
     }
@@ -1089,7 +1127,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
     if p.tx_cursor != std.u16.MAX { p.tx_cursor += count.to_u16() }
     p.packet += 1
     p.burst += 1
-    if p.scheduled {
+    if p.scheduled() {
         let f = p.tx[chosen].msg.flow.to_u64()
         mark_served(mut p, f)
     }
@@ -1149,8 +1187,14 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
 }
 
 pub fn Peer.next(p: Peer) -> u64 {
-    if p.closed { return std.u64.MAX }
-    if !has_path(p) && !p.probing && p.burst < 64 {
+    let due = next_work(p)
+    if due == p.now && p.burst >= p.burst_limit() { return p.now + 1 }
+    due
+}
+
+priv fn next_work(p: Peer) -> u64 {
+    if p.closed() { return std.u64.MAX }
+    if !has_path(p) && !p.probing() {
         if !p.acks.is_empty() || has_refresh(p) { return p.now }
         if p.tx_count == 0 { return std.num.max(p.now, p.rx_expiry) }
         // Every member in a fresh run was born at the same time and
@@ -1160,8 +1204,8 @@ pub fn Peer.next(p: Peer) -> u64 {
     }
     let due = std.u64.MAX
     let deadline = p.rx_expiry
-    if p.probing { due = p.path[0].search.due }
-    if !p.acks.is_empty() || (!p.probing && has_refresh(p)) { due = p.now }
+    if p.probing() { due = p.path[0].search.due }
+    if !p.acks.is_empty() || (!p.probing() && has_refresh(p)) { due = p.now }
     if p.direct || (p.tx_count == 1 && p.tx[0].live) {
         due = std.num.min(due, due_at(p.tx[0]))
         deadline = std.num.min(deadline, p.tx[0].born + lifetime(p, p.tx[0].msg))
@@ -1178,7 +1222,7 @@ pub fn Peer.next(p: Peer) -> u64 {
         deadline = std.num.min(deadline, p.path[0].timeout)
     }
     due = std.num.min(due, deadline)
-    std.num.max(due, if p.burst >= 64 { p.now + 1 } else { p.now })
+    std.num.max(due, p.now)
 }
 
 pub fn Peer.pending(p: Peer) -> u64 {
@@ -1257,7 +1301,7 @@ pub fn Peer.stat(p: Peer, index: u32) -> u64 {
         47 => p.path[0].unacknowledged,
         48 => p.path[0].search.verified,
         49 => p.path[0].search.probes,
-        50 => if p.probing { 1 } else { 0 },
+        50 => if p.probing() { 1 } else { 0 },
         51 => if p.path[0].search.suspect { 1 } else { 0 },
         52 => if has_path(p) { p.packet - p.path[0].history.len() } else { 0 },
         53 => p.tx_count.to_u64(),

@@ -3,7 +3,7 @@
 [![Sviluppato con Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
 
 **Libreria di trasporto UDP per giochi multiplayer in tempo reale, scritta in Blood da [Desarius Games](https://desarius.games/)**<br>
-Blood 0.0.28 · Fibrin 0.3.20 · ABI C 3 · Protocollo 2
+Blood 0.0.28 · Fibrin 0.3.26 · ABI C 3 · Protocollo 2
 
 [English](README.md) · [Compilazione](#compilare-su-linux) · [Test](#eseguire-i-test-del-nucleo) · [ABI C](#interfaccia-c) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
 
@@ -15,7 +15,7 @@ L’applicazione fornisce i datagrammi UDP in ingresso e un orologio monotono. F
 
 **Questo repository contiene il nucleo autonomo di Fibrin.** Puoi usarlo secondo la [Mozilla Public License 2.0](LICENSE) oppure richiedere un [accordo commerciale separato](https://desarius.games/licensing/). Gli altri prodotti e le integrazioni Desarius richiedono licenze proprie.
 
-**Nucleo 0.3.20 su `main`** · [Cronologia](CHANGELOG.it.md) · Superati 49 test offline su Linux x64. Questa è una versione di sviluppo. La [candidata 0.3.6](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) ha pacchetti propri. Compila insieme la libreria e il suo header.
+**Nucleo 0.3.26 su `main`** · [Cronologia](CHANGELOG.it.md) · Superati 50 test offline su Linux x64. Questa è una versione di sviluppo. La [candidata 0.3.6](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) ha pacchetti propri. Compila insieme la libreria e il suo header.
 
 ## Scegliere la modalità di consegna
 
@@ -97,12 +97,12 @@ Con Blood 0.0.28 installato, esegui il comando dalla radice del repository. I te
 (cd src && BLOOD_CPU=generic blood test --release --offline)
 ```
 
-Il risultato atteso è `passed=49 failed=0 skipped=0 refused=0`. Togli `--release` per eseguire gli stessi test nella macchina virtuale di Blood.
+Il risultato atteso è `passed=50 failed=0 skipped=0 refused=0`. Togli `--release` per eseguire gli stessi test nella macchina virtuale di Blood.
 
 | File | Test | Cosa verifica |
 | --- | ---: | --- |
 | [peer_tests.blood](src/peer_tests.blood) | 30 | Ordine, conferme, limiti delle code, ritrasmissioni e riuso dei buffer |
-| [path_tests.blood](src/path_tests.blood) | 6 | Ritmo degli invii, controllo del flusso, interruzioni e MTU del percorso |
+| [path_tests.blood](src/path_tests.blood) | 7 | Ritmo, controllo del flusso, MTU del percorso e credito di invio |
 | [compact_tests.blood](src/compact_tests.blood) | 4 | Negoziazione dei profili, datagrammi compatti e buffer di uscita insufficienti |
 | [fragment_tests.blood](src/fragment_tests.blood) | 4 | Frammenti mancanti, ricomposizione e indipendenza dei flussi |
 | [refresh_tests.blood](src/refresh_tests.blood) | 4 | Richieste di aggiornamento dello stato, versioni superate ed eventi in attesa |
@@ -110,12 +110,16 @@ Il risultato atteso è `passed=49 failed=0 skipped=0 refused=0`. Togli `--releas
 
 ## Interfaccia C
 
-Il [manifest del pacchetto](src/package.blood) elenca le 21 funzioni esportate da [abi.blood](src/abi.blood). Blood richiede una [dichiarazione FFI](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md) per queste esportazioni, che permettono al motore di gioco di chiamare la libreria tramite l’ABI C 3. Fibrin non dichiara importazioni di funzioni C esterne né librerie native di terzi. L’header generato dichiara anche le funzioni di supporto del runtime Blood. La libreria opera nel processo dell’applicazione con i suoi permessi.
+Il [manifest del pacchetto](src/package.blood) elenca le 23 funzioni esportate da [abi.blood](src/abi.blood). Blood richiede una [dichiarazione FFI](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md) per queste esportazioni, che permettono al motore di gioco di chiamare la libreria tramite l’ABI C 3. Fibrin non dichiara importazioni di funzioni C esterne né librerie native di terzi. L’header generato dichiara anche le funzioni di supporto del runtime Blood. La libreria opera nel processo dell’applicazione con i suoi permessi.
 
 - Usa l’header generato con la libreria. Prima di aprire un peer verifica che `fibrin_version()` restituisca `3`.
 - Usa ogni handle sul thread che lo ha aperto. Dopo il successo di `fibrin_close` smetti di utilizzarlo.
 - Mantieni validi tutti i buffer per la durata della chiamata. Ogni buffer scrivibile richiede accesso esclusivo alla propria memoria e non deve sovrapporsi agli altri argomenti.
 - Usa `fibrin_step` per elaborare più record. Passa tempi in millisecondi che non tornano indietro e rispetta la scadenza di `fibrin_next` anche quando non arrivano pacchetti.
+
+### Orologio facoltativo in nanosecondi
+
+Prima di inviare o ricevere chiama `fibrin_advance_ns(handle, now_ns)` con un tempo monotono. Passa `now_ns / 1000000` alle funzioni che usano i millisecondi. Mantieni la stessa origine temporale. Dopo ogni ingresso o invio rileggi `fibrin_next_ns(handle)`. Su un handle valido `UINT64_MAX` indica che non ci sono scadenze programmate.
 
 Per segnalazioni riservate consulta [SECURITY.md](SECURITY.md).
 

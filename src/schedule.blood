@@ -5,14 +5,76 @@ pub const INTERACTIVE: u8 = 1
 pub const NORMAL: u8 = 2
 pub const BULK: u8 = 3
 
+// With an explicit fine clock a peer can save up to 16 credits. Whole
+// slots repay spent credits. Never bank fractions across a full bucket.
+// Two distinct millisecond boundaries imply more than 64 elapsed slots.
+priv const MS_NS: u64 = 1000000
+priv const SLOT_NS: u64 = MS_NS / 64
+priv const CAPACITY: u8 = 16
+
+@inline(always)
+priv fn refill(mut p: Peer, ms: u64, offset: u64) {
+    if p.burst == 0 || ms - p.now > 1 {
+        p.burst = 0
+        p.carry_ns = 0
+    } else {
+        let elapsed = (ms - p.now) * MS_NS + offset - p.offset_ns.to_u64() + p.carry_ns.to_u64()
+        let slots = elapsed / SLOT_NS
+        if slots >= p.burst.to_u64() {
+            p.burst = 0
+            p.carry_ns = 0
+        } else {
+            p.burst -= slots.to_u8()
+            p.carry_ns = (elapsed % SLOT_NS).to_u16()
+        }
+    }
+    p.offset_ns = offset.to_u32()
+}
+
+// Select once before first I/O. Millisecond APIs on the same handle
+// share this budget, even if a caller stops sampling the fine clock.
+pub fn Peer.advance_ns(mut p: Peer, ns: u64) -> i32 {
+    if p.closed() { return CLOSED }
+    let ms = ns / MS_NS
+    let offset = ns % MS_NS
+    if ms < p.now || (ms == p.now && offset < p.offset_ns.to_u64()) { return BAD }
+    if !p.fine_clock() {
+        if p.now != 0 || p.burst != 0 || p.sent_count != 0 || p.input_count != 0 || p.tx_count != 0 { return BAD }
+        p.flags |= FLAG_FINE_CLOCK
+    }
+    refill(mut p, ms, offset)
+    if ms == p.now { return 1 }
+    advance_tick(mut p, ms)
+}
+
+// Ask for the next wire deadline only when work is due. A future
+// retry, path hold, or expiry must not wake up at every slot.
+pub fn Peer.next_ns(p: Peer) -> u64 {
+    let due = next_work(p)
+    if due > std.u64.MAX / MS_NS { return std.u64.MAX }
+    let base = due * MS_NS
+    if due != p.now { return base }
+    let wait = p.offset_ns.to_u64()
+    if p.burst >= p.burst_limit() {
+        if !p.fine_clock() { wait = MS_NS }
+        else { wait += SLOT_NS - p.carry_ns.to_u64() }
+    }
+    if wait > std.u64.MAX - base { return std.u64.MAX }
+    base + wait
+}
+
 // Optional advice for a host about to start a fresh burst. Let four
 // datagrams leave immediately, then keep one datagram of headroom in
 // the 64-per-ms budget. This never changes the mandatory next() timer.
-priv const SLOT_NS: u64 = 1000000 / 64
 pub fn Peer.offer_at_ns(p: Peer) -> u64 {
-    if p.burst < 4 || p.burst >= 64 || p.tx_count != 0 || p.closed ||
-        p.scheduled || has_path(p) || p.probing || p.splits != 0 || has_refresh(p) ||
+    if p.burst < 4 || p.burst >= p.burst_limit() || p.tx_count != 0 || p.closed() ||
+        p.scheduled() || has_path(p) || p.probing() || p.splits != 0 || has_refresh(p) ||
         p.now >= std.u64.MAX / 1000000 { return 0 }
+    if p.fine_clock() {
+        let delay = p.offset_ns.to_u64() + (p.burst - 3).to_u64() * SLOT_NS - p.carry_ns.to_u64()
+        if std.u64.MAX - p.now * MS_NS < delay { return 0 }
+        return p.now * MS_NS + delay
+    }
     p.now * 1000000 + (p.burst.to_u64() - 1) * SLOT_NS
 }
 
@@ -20,7 +82,7 @@ pub fn Peer.offer_at_ns(p: Peer) -> u64 {
 // epoch as advance(). Never stall input, ACKs or retries on this hint.
 pub fn Peer.offer_wait_ns(p: Peer, elapsed_ns: u64) -> u64 {
     let target = p.offer_at_ns()
-    if elapsed_ns >= target || elapsed_ns / 1000000 != p.now { return 0 }
+    if elapsed_ns >= target || (!p.fine_clock() && elapsed_ns / 1000000 != p.now) { return 0 }
     std.num.min(target - elapsed_ns, 2 * SLOT_NS)
 }
 
@@ -46,25 +108,25 @@ pub fn OfferTimer.observe(mut t: OfferTimer, requested: u64, elapsed: u64) {
 
 // Keep the default FIFO path until the host explicitly assigns lane policies
 pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
-    if p.closed { return CLOSED }
+    if p.closed() { return CLOSED }
     if flow >= 8 || priority > BULK || ttl == 0 || ttl > 250 || p.serial != 0 || p.packet != 0 { return BAD }
     ensure_flows(mut p)
-    p.scheduled = true
+    p.flags |= FLAG_SCHEDULED
     p.flows[0].priority[flow.to_u64()] = priority
     p.flows[0].ttl[flow.to_u64()] = ttl.to_u8()
-    p.controls = false
+    p.flags &= (255 ^ FLAG_CONTROLS)
     for value in p.flows[0].priority {
-        if value == CONTROL { p.controls = true }
+        if value == CONTROL { p.flags |= FLAG_CONTROLS }
     }
     1
 }
 
 priv fn lifetime(p: Peer, m: Message) -> u64 {
-    if m.mode <= UNORDERED { RELIABLE_AGE } else if !p.scheduled { 250 } else { p.flows[0].ttl[m.flow.to_u64()].to_u64() }
+    if m.mode <= UNORDERED { RELIABLE_AGE } else if !p.scheduled() { 250 } else { p.flows[0].ttl[m.flow.to_u64()].to_u64() }
 }
 
 priv fn full_admission(p: Peer, flow: u8) -> bool {
-    !p.scheduled || p.flows[0].priority[flow.to_u64()] == CONTROL
+    !p.scheduled() || p.flows[0].priority[flow.to_u64()] == CONTROL
 }
 
 // Only relative order matters. Zero denotes never visited, eight the

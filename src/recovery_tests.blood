@@ -32,7 +32,7 @@ test "a final isolated datagram survives consecutive data and ACK bursts on a me
     assert a.now < 3600 && a.pending() == 0 && b.duplicates == 5
     let .Some(outcome) = a.receipt() else { assert false; return }
     assert outcome.id == 713 && outcome.attempts == 11 && outcome.reason == 0
-    assert a.receipt() is .None && !a.closed && !b.closed
+    assert a.receipt() is .None && !a.closed() && !b.closed()
 }
 
 // SPDX-License-Identifier: MPL-2.0

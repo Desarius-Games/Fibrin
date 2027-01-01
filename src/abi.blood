@@ -97,6 +97,19 @@ pub fn next(handle: u64) -> u64 {
     std.hot.try_with_box<Box<Peer>, u64>(handle) { state => state.view().next() } ?? std.u64.MAX
 }
 
+@export("fibrin_advance_ns")
+pub fn advance_ns(handle: u64, ns: u64) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].advance_ns(ns)
+    } ?? INVALID_HANDLE
+}
+
+@export("fibrin_next_ns")
+pub fn next_ns(handle: u64) -> u64 {
+    std.hot.try_with_box<Box<Peer>, u64>(handle) { state => state.view().next_ns() } ?? std.u64.MAX
+}
+
 @export("fibrin_poll")
 pub fn poll(handle: u64, now: u64, kind: u8, mut dst: [u8]) -> i32 {
     let .Some(state) = std.hot.try_box_take<Box<Peer>>(handle) else { return INVALID_HANDLE }
