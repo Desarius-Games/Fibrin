@@ -50,20 +50,21 @@ priv fn immediate_event(p: Peer, wire: [u8]) -> bool {
         let kind = wire[3] & 135
         if kind != ORDERED && kind != UNORDERED && kind != RAW { return false }
     }
-    if p.direct { return p.tx[0].due > p.now }
+    if p.direct { return due_at(p.tx[0]) > p.now }
     p.next() > p.now
 }
 
 // Keep each member in its own retry slot even when its first transmission
 // bypasses the scheduler. No receipt id, fragmentation or queue reordering.
 @inline(always)
-priv fn start_ordered(mut p: Peer, index: u64, m: Message, data: [u8], due: u64) {
+priv fn start_ordered(mut p: Peer, index: u64, m: Message, data: [u8], delay: u16) {
     put(mut p.tx, index, m, data, p.serial + index + 1, p.now)
     p.tx[index].tries = 1
-    p.tx[index].initial = p.now
-    p.tx[index].due = due
-    p.tx[index].packets[0] = p.packet
-    p.tx[index].highest = p.packet
+    p.tx[index].queued_ms = 0
+    p.tx[index].last_ms = 0
+    p.tx[index].delay_ms = delay
+    p.tx[index].history[0] = p.packet
+    p.tx[index].ack_offset = 0
 }
 
 @inline(always)
@@ -101,8 +102,8 @@ priv fn direct_ordered(mut p: Peer, m: Message, data: [u8], mut dst: [u8]) -> u6
     if dst.len() < size { return 0 }
     p.packet += 1
     sent_through(mut p, lane, msg.seq)
-    let due = p.now + first_delay(p)
-    start_ordered(mut p, 0, msg, data, due)
+    let delay = first_delay(p).to_u16()
+    start_ordered(mut p, 0, msg, data, delay)
     let header = write_prefix(mut dst, p.session, p.packet, msg)
     std.bytes.store_u16_le_slice(mut dst, header - 2, data.len().to_u16())
     let _ = std.slice.copy_from(mut dst[header..], data)
@@ -183,11 +184,11 @@ priv fn send_run(mut p: Peer, src: [u8], mut dst: [u8]) -> u64 {
             p.burst.to_u64() + packets > 64 || p.packet > std.u64.MAX - packets { return 0 }
         let size = header_size(GROUP, wide(p.packet + packets, floor + start + 1)) + payload
         needed += 2 + size
-        if size > p.limit || needed > dst.len() { return 0 }
+        if size > p.limit.to_u64() || needed > dst.len() { return 0 }
     }
     if p.tx.cap() == 0 { p.tx = Vec.with_capacity(count) }
     sent_through(mut p, lane, floor + count)
-    let due = p.now + first_delay(p)
+    let delay = first_delay(p).to_u16()
     let out: u64 = 0
     let start: u64 = 0
     at = 0
@@ -203,7 +204,7 @@ priv fn send_run(mut p: Peer, src: [u8], mut dst: [u8]) -> u64 {
             let n = std.bytes.load_u16_le(src, at + 2).to_u64()
             let data = src[at + 20..at + 20 + n]
             msg.seq = floor + i + 1
-            start_ordered(mut p, i, msg, data, due)
+            start_ordered(mut p, i, msg, data, delay)
             std.bytes.store_u16_le_slice(mut dst, out, n.to_u16())
             let _ = std.slice.copy_from(mut dst[out + 2..], data)
             out += 2 + n
@@ -235,7 +236,7 @@ priv fn immediate_ack(mut p: Peer, first: u64, count: u64, mut wire: [u8]) -> u6
 priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) -> u64 {
     if wire.len() < 27 || p.burst >= 64 || (p.features & GROUPS) == 0 || has_path(p) || p.probing || p.rx_count != 0 ||
         p.controls || !p.acks.is_empty() || has_refresh(p) ||
-        (p.tx_count != 0 && (if p.direct { p.tx[0].due <= p.now } else { p.next() <= p.now })) { return 0 }
+        (p.tx_count != 0 && (if p.direct { due_at(p.tx[0]) <= p.now } else { p.next() <= p.now })) { return 0 }
     let flow = (src[5] >> 3) & 7
     let floor = lane_state(p, flow.to_u64()).delivered
     let first: u64 = 0
@@ -247,7 +248,7 @@ priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) 
         if src.len() - at < 2 { return 0 }
         let n = std.bytes.load_u16_le(src, at).to_u64()
         at += 2
-        if n > p.receive_limit || n > src.len() - at { return 0 }
+        if n > p.receive_limit.to_u64() || n > src.len() - at { return 0 }
         let wire = src[at..at + n]
         let .Some(frame) = (if n >= 4 && (wire[3] & 199) == GROUP {
             short_data(wire, p.session, true)
@@ -293,7 +294,7 @@ priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) 
 // with normal input and preflight all capacities before consuming either.
 @inline(always)
 priv fn single_reliable(mut p: Peer, packet: [u8], mut wire: [u8], mut events: [u8]) -> u64 {
-    if p.rx_count != 0 || p.burst >= 64 || p.serial == std.u64.MAX || packet.len() > p.receive_limit ||
+    if p.rx_count != 0 || p.burst >= 64 || p.serial == std.u64.MAX || packet.len() > p.receive_limit.to_u64() ||
         packet.len() < 22 { return 0 }
     let .Some(frame) = short_reliable(packet, p.session) else { return 0 }
     let data = packet[frame.start..frame.end]
@@ -318,8 +319,8 @@ priv fn matches_run_ack(p: Peer, src: [u8]) -> bool {
     src.len() == 19 && p.direct && std.bytes.load_u16_le(src, 0) == 17 &&
         std.bytes.load_u32_le(src, 2) == (0x4246 | (WIRE_VERSION.to_u32() << 16)) &&
         std.bytes.load_u64_le(src, 6) == p.session &&
-        std.bytes.load_u32_le(src, 14).to_u64() == p.tx[0].packets[0] &&
-        src[18].to_u64() == p.tx[p.tx_count.to_u64() - 1].packets[0] - p.tx[0].packets[0]
+        std.bytes.load_u32_le(src, 14).to_u64() == p.tx[0].history[0] &&
+        src[18].to_u64() == p.tx[p.tx_count.to_u64() - 1].history[0] - p.tx[0].history[0]
 }
 
 // A successful immediate send or delivery has no feedback left to
@@ -328,7 +329,7 @@ priv fn matches_run_ack(p: Peer, src: [u8]) -> bool {
 priv fn next_immediate(p: Peer) -> u64 {
     if p.rx_expiry == std.u64.MAX && p.burst < 64 {
         if p.tx_count == 0 { return std.u64.MAX }
-        if p.direct { return p.tx[0].due }
+        if p.direct { return due_at(p.tx[0]) }
     }
     p.next()
 }

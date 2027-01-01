@@ -9,34 +9,35 @@ pub const BULK: u8 = 3
 pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
     if p.closed { return CLOSED }
     if flow >= 8 || priority > BULK || ttl == 0 || ttl > 250 || p.serial != 0 || p.packet != 0 { return BAD }
+    ensure_flows(mut p)
     p.scheduled = true
-    p.priority[flow.to_u64()] = priority
-    p.ttl[flow.to_u64()] = ttl.to_u8()
+    p.flows[0].priority[flow.to_u64()] = priority
+    p.flows[0].ttl[flow.to_u64()] = ttl.to_u8()
     p.controls = false
-    for value in p.priority {
+    for value in p.flows[0].priority {
         if value == CONTROL { p.controls = true }
     }
     1
 }
 
 priv fn lifetime(p: Peer, m: Message) -> u64 {
-    if m.mode <= UNORDERED { RELIABLE_AGE } else { p.ttl[m.flow.to_u64()].to_u64() }
+    if m.mode <= UNORDERED { RELIABLE_AGE } else if !p.scheduled { 250 } else { p.flows[0].ttl[m.flow.to_u64()].to_u64() }
 }
 
 priv fn full_admission(p: Peer, flow: u8) -> bool {
-    !p.scheduled || p.priority[flow.to_u64()] == CONTROL
+    !p.scheduled || p.flows[0].priority[flow.to_u64()] == CONTROL
 }
 
 // Only relative order matters. Zero denotes never visited, eight the
 // most recently served flow. Move one flow to the end without disturbing
 // ties among untouched flows or allocating unordered sequence storage.
 priv fn mark_served(mut p: Peer, f: u64) {
-    let old = p.served[f]
+    let old = p.flows[0].served[f]
     if old == 8 { return }
     for i in 0..8u64 {
-        if p.served[i] > old { p.served[i] -= 1 }
+        if p.flows[0].served[i] > old { p.flows[0].served[i] -= 1 }
     }
-    p.served[f] = 8
+    p.flows[0].served[f] = 8
 }
 
 // One turn in eight serves the least recently visited ready lane
@@ -46,11 +47,11 @@ priv fn precedes(p: Peer, candidate: u64, chosen: u64) -> bool {
     if a.flow != b.flow {
         let i = a.flow.to_u64()
         let j = b.flow.to_u64()
-        if (p.packet & 7) == 7 && p.served[i] != p.served[j] {
-            return p.served[i] < p.served[j]
+        if (p.packet & 7) == 7 && p.flows[0].served[i] != p.flows[0].served[j] {
+            return p.flows[0].served[i] < p.flows[0].served[j]
         }
-        if p.priority[i] != p.priority[j] {
-            return p.priority[i] < p.priority[j]
+        if p.flows[0].priority[i] != p.flows[0].priority[j] {
+            return p.flows[0].priority[i] < p.flows[0].priority[j]
         }
         let x = p.tx[candidate].born + lifetime(p, a)
         let y = p.tx[chosen].born + lifetime(p, b)

@@ -73,19 +73,20 @@ priv fn take_segment(mut p: Peer, index: u64, total: u64, stride: u64, offset: u
     let part = offset / stride
     let word = part / 64
     let bit = 1u64 << (part % 64)
-    if (p.rx[index].mask[word] & bit) != 0 {
+    if (p.rx[index].history[word] & bit) != 0 {
         if !data.eq(p.rx[index].data[offset..offset + data.len()]) { return BAD }
         p.duplicates += 1
         return 1
     }
     let target = p.rx[index].data.slice_mut(offset, offset + data.len())
     let _ = std.slice.copy_from(mut target, data)
-    p.rx[index].mask[word] = p.rx[index].mask[word] | bit
+    p.rx[index].history[word] = p.rx[index].history[word] | bit
     p.rx[index].missing -= 1
     if p.rx[index].missing == 0 {
         let m = p.rx[index].msg
         if m.mode == UNORDERED { lane_mark(mut p, m.flow.to_u64(), m.seq) }
-        p.assembled += 1
+        ensure_flows(mut p)
+        p.flows[0].assembled += 1
     }
     1
 }
@@ -125,7 +126,7 @@ priv fn receive_part(mut p: Peer, frame: Message, data: [u8]) -> i32 {
     p.rx[index].data.clear()
     let _ = p.rx[index].data.write_zeroed_u8(total) { mut dst => dst.len() }
     p.rx[index].stride = stride.to_u16()
-    p.rx[index].mask = [0; 2]
+    p.rx[index].history = [0; 2]
     p.rx[index].missing = ((total + stride - 1) / stride).to_u8()
     p.extensions[0].joining[f] = true
     accept_rx(mut p, m, false)

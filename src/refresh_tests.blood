@@ -33,7 +33,7 @@ test "equal and late refresh versions neither extend nor rearm" {
     assert a.advance(249) == 1 && receive_request(mut a, m) == 1
     m.seq = 4
     assert receive_request(mut a, m) == 1 && a.next() == 252
-    assert a.advance(252) == 1 && a.rx_count == 0 && a.expired == 1
+    assert a.advance(252) == 1 && a.rx_count == 0 && a.flows[0].expired == 1
     a.trim()
     m.seq = 6
     assert receive_request(mut a, m) == 1 && a.rx_count == 0

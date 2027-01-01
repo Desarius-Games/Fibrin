@@ -16,34 +16,34 @@ priv fn isolated_send(p: Peer) -> bool {
 // high-water mark with a margin of about 9%, at least four milliseconds.
 // Until a full window is available retain the normal EWMA timeout.
 priv fn first_delay(p: Peer) -> u64 {
-    if p.stable_rtt >= 32 && p.variation <= 2 && p.srtt >= 50 && p.srtt < p.rto {
-        return p.srtt + 2 * p.variation + 1
+    if p.stable_rtt >= 32 && p.variation.to_u64() <= 2 && p.srtt.to_u64() >= 50 && p.srtt.to_u64() < p.rto.to_u64() {
+        return p.srtt.to_u64() + 2 * p.variation.to_u64() + 1
     }
-    if p.peaks.prior != 0 && !p.scheduled && !has_path(p) && p.srtt >= 40 && p.srtt < p.rto {
+    if p.peaks.prior != 0 && !p.scheduled && !has_path(p) && p.srtt.to_u64() >= 40 && p.srtt.to_u64() < p.rto.to_u64() {
         let peak = std.num.max(p.peaks.recent.to_u64(), p.peaks.prior.to_u64())
-        if peak > 2 * p.srtt { return p.rto }
+        if peak > 2 * p.srtt.to_u64() { return p.rto.to_u64() }
         let margin = std.num.max(4, peak / 11)
-        return std.num.clamp(std.num.max(peak + margin, p.srtt + 5), 50, 2000)
+        return std.num.clamp(std.num.max(peak + margin, p.srtt.to_u64() + 5), 50, 2000)
     }
-    p.rto
+    p.rto.to_u64()
 }
 
 // Baseline backoff includes extra opportunities for the last isolated packet.
 // All attempts consume the same congestion window and pacing budget.
 priv fn retry_delay(p: Peer, tries: u64) -> u64 {
     if tries == 0 { return first_delay(p) }
-    if p.srtt == 0 { return std.num.min(2000, p.rto << std.num.min(tries, 4)) }
+    if p.srtt.to_u64() == 0 { return std.num.min(2000, p.rto.to_u64() << std.num.min(tries, 4)) }
     // A second loss can still stall the head of an ordered stream.
     // Keep uniform paths, pacing and subsequent backoff unchanged.
     if tries == 1 {
         if p.peaks.prior != 0 && p.stable_rtt < 32 && !has_path(p) && !p.scheduled {
-            return std.num.min(p.rto, first_delay(p))
+            return std.num.min(p.rto.to_u64(), first_delay(p))
         }
-        return p.rto
+        return p.rto.to_u64()
     }
-    if !isolated_send(p) { return std.num.min(2000, p.rto << std.num.min(tries - 1, 4)) }
-    if tries == 2 { return p.rto }
-    let interval = std.num.max(150, p.rto + p.rto / 2)
+    if !isolated_send(p) { return std.num.min(2000, p.rto.to_u64() << std.num.min(tries - 1, 4)) }
+    if tries == 2 { return p.rto.to_u64() }
+    let interval = std.num.max(150, p.rto.to_u64() + p.rto.to_u64() / 2)
     let backoff = std.num.min(4, std.num.max(tries, 10) - 10)
     std.num.min(2000, interval << backoff)
 }
@@ -57,7 +57,7 @@ priv fn slot_delay(p: Peer, index: u64, tries: u64) -> u64 {
     if tries >= 2 && tries <= 3 && p.tx[index].skips != 0 &&
         p.tx[index].msg.mode == ORDERED && p.tx[index].stride == 0 &&
         p.peaks.prior != 0 && p.stable_rtt < 32 && !has_path(p) && !p.scheduled {
-        return std.num.min(delay, std.num.max(p.rto, first_delay(p)))
+        return std.num.min(delay, std.num.max(p.rto.to_u64(), first_delay(p)))
     }
     delay
 }
@@ -67,11 +67,11 @@ priv fn slot_delay(p: Peer, index: u64, tries: u64) -> u64 {
 // the timer margin when only reading packets, so another ACK from this
 // same tick can still arrive. A late original disables the shortcut.
 priv fn repair_on_send(mut p: Peer) {
-    if p.stable_rtt < 64 || p.spurious != 0 || p.variation > 2 || p.srtt < 50 || p.srtt >= p.rto ||
+    if p.stable_rtt < 64 || p.spurious != 0 || p.variation.to_u64() > 2 || p.srtt.to_u64() < 50 || p.srtt.to_u64() >= p.rto.to_u64() ||
         p.scheduled || has_path(p) || p.tx_cursor != std.u16.MAX { return }
     for s in mut p.tx {
-        if s.live && s.msg.mode <= UNORDERED && s.tries == 1 && s.stride == 0 && s.due > p.now && p.now - s.initial >= p.srtt {
-            s.due = p.now
+        if s.live && s.msg.mode <= UNORDERED && s.tries == 1 && s.stride == 0 && due_at(s) > p.now && p.now - s.born - s.queued_ms.to_u64() >= p.srtt.to_u64() {
+            s.delay_ms = (p.now - s.born).to_u16()
         }
     }
 }

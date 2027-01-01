@@ -13,7 +13,7 @@ test "a final isolated datagram survives consecutive data and ACK bursts on a me
         assert b.event(mut w) == 21 && b.poll(mut w) == 17
         assert a.advance(i * 100 + 60) == 1 && a.input(w[..17]) == 1
     }
-    assert a.rto == 75
+    assert a.rto.to_u64() == 75
     assert a.advance(1600) == 1
     assert a.send(Message { mode: ORDERED, seq: 713 }, body) == 1
     for attempt in 1..12u64 {

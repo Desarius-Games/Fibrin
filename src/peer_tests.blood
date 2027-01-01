@@ -57,7 +57,7 @@ test "lost ACKs, bounded retry and no RTT sample from a retransmitted message" {
         assert b.poll(mut buf) == 17
     }
     assert a.input(buf[..17]) == 1
-    assert a.srtt == 0 && a.resent == 3 && a.confirmed == 1 && b.duplicates == 3
+    assert a.srtt.to_u64() == 0 && a.resent == 3 && a.confirmed == 1 && b.duplicates == 3
     assert a.poll(mut buf) == 0
     assert a.send(Message { mode: ORDERED }, b"no peer") == 1
     let sends: u64 = 0
@@ -101,7 +101,7 @@ test "full replacement shares one buffer and releases at session close" {
     for i in 1..100u64 {
         assert p.send(Message { mode: SEQUENCED, key: 7, seq: i }, b"abc") == 1
     }
-    assert p.replaced == 98 && p.tx.len() == 1
+    assert p.flows[0].replaced == 98 && p.tx.len() == 1
     assert p.stat(13) > empty && p.stat(13) < 32768
 }
 
@@ -299,7 +299,7 @@ test "the final command survives five consecutive transmission losses on a measu
         assert b.event(mut buf) == 21 && b.poll(mut buf) == 17
         assert a.advance(i * 100 + 60) == 1 && a.input(buf[..17]) == 1
     }
-    assert a.rto == 75
+    assert a.rto.to_u64() == 75
     assert a.advance(2000) == 1
     assert a.send(Message { mode: ORDERED }, b"x") == 1
     for _ in 0..5 {
@@ -310,7 +310,7 @@ test "the final command survives five consecutive transmission losses on a measu
     assert a.poll(mut buf) == 23 && b.advance(2555) == 1 && b.input(buf[..23]) == 1
     assert b.event(mut buf) == 21 && b.poll(mut buf) == 17
     assert a.advance(2585) == 1 && a.input(buf[..17]) == 1
-    assert a.srtt == 60 && a.pending() == 0 && a.resent == 5
+    assert a.srtt.to_u64() == 60 && a.pending() == 0 && a.resent == 5
 }
 
 test "tracking a warm exchange does not allocate and duplicate ACKs complete it once" {
@@ -356,10 +356,10 @@ test "receive age applies to blocked ordered messages and expired snapshots keep
     assert encode(mut buf, 1, 1, m, b"abc") == 33
     assert b.input(buf[..33]) == 1 && b.next() == 250
     assert b.advance(249) == 1 && b.rx_count == 1
-    assert b.advance(250) == 1 && b.rx_count == 0 && b.expired == 1
+    assert b.advance(250) == 1 && b.rx_count == 0 && b.flows[0].expired == 1
     let peak = b.stat(13)
     assert b.advance(5250) == 1 && b.stat(13) < peak
-    assert b.input(buf[..33]) == 1 && b.rx_count == 0 && b.stale == 1
+    assert b.input(buf[..33]) == 1 && b.rx_count == 0 && b.flows[0].stale == 1
     assert encode(mut buf, 1, 2, Message { mode: ORDERED, seq: 2 }, b"abc") == 25
     assert b.input(buf[..25]) == 1 && b.event(mut buf) == 0
     assert b.poll(mut buf) == 17 && b.next() == 15250
@@ -411,7 +411,7 @@ test "expired or unread bases cannot be displaced by a dependent delta" {
     assert a.poll(mut w) == 31 && b.input(w[..31]) == 1
     assert a.send(d, change) == 1 && a.poll(mut w) == 39
     assert b.input(w[..39]) == 1 && b.input(w[..39]) == 1
-    assert b.missing_base == 2 && b.extensions[0].refreshes.len() == 1 && b.rx_count == 1
+    assert b.flows[0].missing_base == 2 && b.extensions[0].refreshes.len() == 1 && b.rx_count == 1
     assert b.event(mut w) == 21 && w[0] == SEQUENCED && w[20] == 'x'
     assert b.poll(mut w[..29]) == SHORT
     assert b.poll(mut w) == 30 && a.input(w[..30]) == 1
@@ -422,7 +422,7 @@ test "expired or unread bases cannot be displaced by a dependent delta" {
     assert a.send(m, b"y") == 1 && a.poll(mut w) == 31 && b.input(w[..31]) == 1
     assert b.advance(250) == 1 && b.rx_count == 0
     assert a.send(d, change) == 1 && a.poll(mut w) == 39 && b.input(w[..39]) == 1
-    assert b.event(mut w) == 0 && b.missing_base == 3 && b.poll(mut w) == 30
+    assert b.event(mut w) == 0 && b.flows[0].missing_base == 3 && b.poll(mut w) == 30
 }
 
 test "session replacement starts both counters at one and rejects old zero and maximum" {
@@ -452,14 +452,14 @@ test "the first packet ACK adjusts the RTO after a bandwidth step without sampli
         assert b.input(w[..23]) == 1 && b.event(mut w) == 21 && b.poll(mut w) == 17
         assert a.advance(i * 100 + 65) == 1 && a.input(w[..17]) == 1
     }
-    assert a.rto == 80
+    assert a.rto.to_u64() == 80
     let original: [u8; 17] = [0; 17]
     assert a.advance(1500) == 1
     assert a.send(Message { mode: ORDERED }, b"x") == 1 && a.poll(mut w) == 23
     assert b.input(w[..23]) == 1 && b.poll(mut original) == 17
     assert a.advance(1580) == 1 && a.poll(mut w) == 23
     assert a.advance(1595) == 1 && a.input(original) == 1 && a.input(original) == 1
-    assert a.srtt > 65 && a.rto >= 95 && a.spurious == 1 && a.pending() == 0
+    assert a.srtt.to_u64() > 65 && a.rto.to_u64() >= 95 && a.spurious == 1 && a.pending() == 0
 }
 
 test "full bidirectional queues have a bounded lazy pool and return empty buffers" {

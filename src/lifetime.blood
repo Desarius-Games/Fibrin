@@ -87,7 +87,8 @@ priv fn expire_peer(mut p: Peer) -> i32 {
                 p.rx[i].live = false
                 p.rx_count -= 1
                 p.rx_front = std.u16.MAX
-                p.expired += 1
+                ensure_flows(mut p)
+                p.flows[0].expired += 1
             } else {
                 p.rx_expiry = std.num.min(p.rx_expiry, end)
             }
@@ -104,7 +105,8 @@ priv fn expire_peer(mut p: Peer) -> i32 {
                 p.tx[i].live = false
                 p.tx_count -= 1
                 p.tx_free = std.num.min(p.tx_free.to_u64(), i).to_u16()
-                p.expired += 1
+                ensure_flows(mut p)
+                p.flows[0].expired += 1
             } else {
                 p.tx_expiry = std.num.min(p.tx_expiry, end)
             }

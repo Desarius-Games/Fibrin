@@ -46,7 +46,7 @@ priv fn reset_path(mut p: Peer) {
         p.path = Vec.with_capacity(1)
         p.path.push(Path {})
     }
-    let mtu = p.limit + p.path[0].overhead
+    let mtu = p.limit.to_u64() + p.path[0].overhead
     p.path[0].tokens = 2000 * mtu
     p.path[0].window = 10 * mtu
     p.path[0].threshold = 32 * mtu
@@ -92,16 +92,16 @@ priv fn Path.swap_remove_flight(mut path: Path, index: u64) -> bool {
 }
 
 priv fn loss_observed(mut p: Peer, s: Flight) {
-    if (p.features & DISCOVERY) != 0 && !p.probing && s.cost >= p.limit * 9 / 10 + p.path[0].overhead {
+    if (p.features & DISCOVERY) != 0 && !p.probing && s.cost >= p.limit.to_u64() * 9 / 10 + p.path[0].overhead {
         p.path[0].search.large_losses += 1
         if p.path[0].search.large_losses >= 3 { p.path[0].search.suspect = true }
     }
-    let mtu = if p.probing { p.receive_limit } else { p.limit }
+    let mtu = if p.probing { p.receive_limit.to_u64() } else { p.limit.to_u64() }
     mark_loss(mut p.path[0], s, p.packet, mtu)
 }
 
 priv fn advance_path(mut p: Peer, now: u64) {
-    let max_datagram = if p.probing { p.receive_limit } else { p.limit }
+    let max_datagram = if p.probing { p.receive_limit.to_u64() } else { p.limit.to_u64() }
     let room = 2000 * (max_datagram + p.path[0].overhead)
     p.path[0].tokens = std.num.min(room, p.path[0].tokens + std.num.min(now - p.now, 10000) * p.path[0].rate)
     if now < p.path[0].timeout { return }
@@ -130,14 +130,14 @@ priv fn path_feedback(mut p: Peer, first: u64, last: u64, revision: u64, free: u
     let i = p.path[0].history.len()
     let newest: u64 = 0
     let sample: u64 = 0
-    let mtu = p.limit + p.path[0].overhead
+    let mtu = p.limit.to_u64() + p.path[0].overhead
     p.path[0].timeout = std.u64.MAX
     while i > 0 {
         i -= 1
         let s = p.path[0].history[i]
         if s.packet >= first && s.packet <= last {
             p.path[0].acknowledged += s.cost
-            if !p.probing && s.cost >= p.limit * 9 / 10 + p.path[0].overhead {
+            if !p.probing && s.cost >= p.limit.to_u64() * 9 / 10 + p.path[0].overhead {
                 p.path[0].search.large_losses = 0
                 p.path[0].search.suspect = false
             }
@@ -189,7 +189,7 @@ priv fn path_sent(mut p: Peer, size: u64, ack: bool) {
     let cost = size + p.path[0].overhead
     p.path[0].tokens -= cost * 1000
     if ack { return }
-    let delay = std.num.clamp(std.num.max(p.rto, 2 * p.path[0].rtt), 50, 2000)
+    let delay = std.num.clamp(std.num.max(p.rto.to_u64(), 2 * p.path[0].rtt), 50, 2000)
     let s = Flight { packet: p.packet, cost, units: p.path[0].units, sent: p.now, end: p.now + delay }
     p.path[0].history.push(s)
     p.path[0].timeout = std.num.min(p.path[0].timeout, s.end)

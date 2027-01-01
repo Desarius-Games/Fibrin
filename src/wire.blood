@@ -45,6 +45,7 @@ priv fn header_size(mode: u8, extended: bool) -> u64 {
     14 + 2 * width
 }
 
+@inline(always)
 priv fn write_prefix(mut dst: [u8], session: u64, packet: u64, m: Message) -> u64 {
     dst[0] = 'F'
     dst[1] = 'B'
@@ -111,9 +112,10 @@ priv struct Frame {
     last: u64 = 0
 }
 
+@inline(always)
 priv fn valid_prefix(wire: [u8], session: u64) -> bool {
-    wire.len() >= 17 && wire.len() <= 1200 && wire[0] == 'F' && wire[1] == 'B' &&
-        wire[2] == WIRE_VERSION && std.bytes.load_u64_le(wire, 4) == session
+    wire.len() >= 17 && wire.len() <= 1200 && (std.bytes.load_u32_le(wire, 0) & 0x00ffffff) ==
+        (0x4246 | (WIRE_VERSION.to_u32() << 16)) && std.bytes.load_u64_le(wire, 4) == session
 }
 
 // Short reliable data without feedback. Both the immediate event path
@@ -184,6 +186,7 @@ priv fn decode(wire: [u8], session: u64, sent: u64) -> Option<Frame> {
     .Some(frame)
 }
 
+@inline(always)
 priv fn event_bytes(mut dst: [u8], m: Message, data: [u8]) -> i32 {
     dst[0] = m.mode
     dst[1] = m.flow

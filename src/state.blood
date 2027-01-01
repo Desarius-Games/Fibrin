@@ -67,7 +67,8 @@ priv fn valid_delta(m: Message, data: [u8]) -> bool {
 // Missing bases never replace a pending state. Ask once per key per service pass
 priv fn request_full(mut p: Peer, m: Message) -> i32 {
     ensure_extensions(mut p)
-    p.missing_base += 1
+    ensure_flows(mut p)
+    p.flows[0].missing_base += 1
     for old in mut p.extensions[0].refreshes {
         if same_key(old, m) {
             if newer(m, old) { old = m }
@@ -85,7 +86,8 @@ priv fn satisfy_request(mut p: Peer, m: Message) {
         let request = p.extensions[0].refreshes[i]
         if same_key(request, m) && !newer(request, m) {
             let _ = p.extensions[0].refreshes.try_remove(i)
-            p.replaced += 1
+            ensure_flows(mut p)
+            p.flows[0].replaced += 1
             return
         }
     }
@@ -106,7 +108,8 @@ priv fn retire_request(mut p: Peer, m: Message) {
         if p.rx[i].live && old.mode == REFRESH && old.flow == m.flow && old.key == m.key &&
             old.generation != m.generation {
             release_event(mut p, i)
-            p.replaced += 1
+            ensure_flows(mut p)
+            p.flows[0].replaced += 1
             reset_rx_expiry(mut p)
             return
         }
@@ -127,7 +130,8 @@ priv fn receive_request(mut p: Peer, m: Message) -> i32 {
                 p.rx[j].msg.seq = m.seq
                 p.rx[j].born = p.now
                 p.extensions[0].keys_out[i].notified = m.seq
-                p.replaced += 1
+                ensure_flows(mut p)
+                p.flows[0].replaced += 1
                 reset_rx_expiry(mut p)
                 return 1
             }

@@ -73,7 +73,7 @@ pub fn Peer.negotiate(mut p: Peer, local: [u8], remote: [u8]) -> i32 {
     if local[3] == remote[3] || (a.supported & FEATURES) != a.supported ||
         (accepted & required) != required { return INCOMPATIBLE }
     p.features = accepted
-    p.limit = std.num.min(a.limit, b.limit).to_u64()
+    p.limit = std.num.min(a.limit, b.limit)
     p.receive_limit = p.limit
     p.negotiated = true
     if (accepted & PACING) != 0 { reset_path(mut p) }
@@ -81,9 +81,9 @@ pub fn Peer.negotiate(mut p: Peer, local: [u8], remote: [u8]) -> i32 {
     1
 }
 
-pub fn Peer.maximum(p: Peer) -> u64 { std.num.min(MAX_DATA, p.limit - 38) }
+pub fn Peer.maximum(p: Peer) -> u64 { std.num.min(MAX_DATA, p.limit.to_u64() - 38) }
 
-priv fn receive_maximum(p: Peer) -> u64 { std.num.min(MAX_DATA, p.receive_limit - 38) }
+priv fn receive_maximum(p: Peer) -> u64 { std.num.min(MAX_DATA, p.receive_limit.to_u64() - 38) }
 
 // SPDX-License-Identifier: MPL-2.0
 // Alternative commercial terms are available from Desarius Games S.R.L.

@@ -27,8 +27,8 @@ pub fn ceiling(link_mtu: u32, ip: u8, protection: u16, relay: u16) -> i32 {
 
 priv fn start_search(mut p: Peer) {
     p.probing = true
-    p.path[0].search.candidate = p.receive_limit
-    p.path[0].window = std.num.max(p.path[0].window, 2 * (p.receive_limit + p.path[0].overhead))
+    p.path[0].search.candidate = p.receive_limit.to_u64()
+    p.path[0].window = std.num.max(p.path[0].window, 2 * (p.receive_limit.to_u64() + p.path[0].overhead))
     p.path[0].search.due = p.now
     p.path[0].search.outstanding = 0
     p.path[0].search.attempts = 0
@@ -50,12 +50,12 @@ pub fn Peer.reprobe(mut p: Peer) -> i32 {
 
 priv fn search_feedback(mut p: Peer, first: u64, last: u64) {
     if !p.probing || p.path[0].search.outstanding < first || p.path[0].search.outstanding > last { return }
-    p.limit = p.path[0].search.candidate
+    p.limit = p.path[0].search.candidate.to_u16()
     p.probing = false
-    p.path[0].search.verified = p.limit
+    p.path[0].search.verified = p.limit.to_u64()
     p.path[0].search.due = std.u64.MAX
     p.path[0].search.outstanding = 0
-    p.path[0].window = std.num.min(p.path[0].window, 10 * (p.limit + p.path[0].overhead))
+    p.path[0].window = std.num.min(p.path[0].window, 10 * (p.limit.to_u64() + p.path[0].overhead))
     p.path[0].hold = 0
 }
 

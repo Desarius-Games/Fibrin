@@ -41,7 +41,7 @@ test "missing parts block one flow only with one completion and one later repair
     assert b.input(w[..1189]) == 1 && b.input(lost[..1189]) == 1
     assert b.event(mut w[..2519]) == SHORT && b.event(mut w) == 2520
     assert w[1] == 4 && w[0] == ORDERED && w[20..].eq(body)
-    assert b.assembled == 1 && b.event(mut w) == 0 && b.extensions[0].pool.len() == 1
+    assert b.flows[0].assembled == 1 && b.event(mut w) == 0 && b.extensions[0].pool.len() == 1
     assert b.poll(mut w) == 17 && a.input(w[..17]) == 1 && a.pending() == 0
     let .Some(r) = a.receipt() else { assert false; return }
     assert r.id == 77 && r.attempts == 4 && r.sequence == 1 && r.reason == 0
@@ -75,7 +75,7 @@ test "malformed and conflicting fragments never complete an assembly or get an A
     assert b.input(part[..1189]) == BAD && b.poll(mut w) == 0
     assert encode(mut w, 11, 2, Message { mode: UNORDERED, flow: 7, seq: 1 }, b"x") == 23
     assert b.input(w[..23]) == BAD && b.poll(mut w) == 0
-    assert b.rx_count == 1 && b.assembled == 0 && b.event(mut w) == 0
+    assert b.rx_count == 1 && b.stat(24) == 0 && b.event(mut w) == 0
     assert b.advance(10000) == CLOSED && b.reason == STOP_RECEIVE_TIMEOUT
     assert a.finish() == 1 && a.extensions[0].outcomes.len() == 1 && a.extensions[0].outcomes[0].reason == STOP_LOCAL
 }
