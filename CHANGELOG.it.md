@@ -4,6 +4,10 @@
 
 Il [manifest](src/package.blood) identifica la versione della libreria. Le note di integrazione spiegano come le applicazioni possono usare il nucleo esistente. Programmi host e SDK completi hanno una distribuzione separata. La cronologia parte dalla [base pubblica 0.3.6](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.15
+
+- Più invii ordinati possono essere in attesa di conferma. Le ritrasmissioni compatibili rimangono raggruppate.
+
 ## 0.3.14
 
 - Lo stato del peer e dei tentativi occupa meno spazio. Gli invii ordinati tengono conto delle lacune nelle conferme.

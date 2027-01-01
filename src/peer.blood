@@ -538,7 +538,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     for s in mut p.tx {
         let slot = index
         index += 1
-        if !s.live || s.tries == 0 || s.msg.mode > UNORDERED { continue }
+        if !s.live || s.tries == 0 || s.msg.mode > UNORDERED || s.history[0] > last { continue }
         for i in 0..s.tries.to_u64() {
             let number = attempt(s, i)
             if number >= first && number <= last {
@@ -933,21 +933,24 @@ pub fn Peer.event(mut p: Peer, mut dst: [u8]) -> i32 {
     n
 }
 
-// Combine adjacent, already due messages. The first repair on a measured path may
-// replay neighbours from the same original packet. Subsequent repairs
-// stay independent so a nearly full receiver can accept just the head.
+// Keep a second retry together only if both previous attempts shared
+// a datagram and RTT samples show reordering is plausible. Return to
+// individual messages afterwards so a receiver with one slot can advance.
 priv fn Peer.group_count(p: Peer, chosen: u64, room: u64, single: u64) -> u64 {
     let first = p.tx[chosen].msg
     let attempt_count = p.tx[chosen].tries
     if (p.features & GROUPS) == 0 || first.mode != ORDERED || p.tx[chosen].stride != 0 ||
-        attempt_count > 1 || (attempt_count == 1 && p.srtt.to_u64() == 0) { return 1 }
+        attempt_count > 2 || (attempt_count > 0 && p.srtt == 0) { return 1 }
+    if attempt_count == 2 && (p.scheduled || has_path(p) || p.stable_rtt >= 32 ||
+        (p.peaks.recent <= p.srtt && p.peaks.prior <= p.srtt)) { return 1 }
     let size = single + 2
     let count: u64 = 1
     while count < MAX_GROUP && chosen + count < p.tx.len() {
         let i = chosen + count
         let m = p.tx[i].msg
         if !p.tx[i].live || p.tx[i].stride != 0 || p.tx[i].tries != attempt_count || due_at(p.tx[i]) > p.now ||
-            (attempt_count == 1 && p.tx[i].history[0] != p.tx[chosen].history[0]) ||
+            (attempt_count > 0 && p.tx[i].history[0] != p.tx[chosen].history[0]) ||
+            (attempt_count == 2 && p.tx[i].history[1] != p.tx[chosen].history[1]) ||
             m.mode != ORDERED || m.flow != first.flow || m.seq <= first.seq || m.seq - first.seq != count ||
             p.tx[i].ticket <= p.tx[chosen].ticket || p.tx[i].ticket - p.tx[chosen].ticket != count { break }
         size += 2 + p.tx[i].data.len()

@@ -62,15 +62,25 @@ priv fn slot_delay(p: Peer, index: u64, tries: u64) -> u64 {
     delay
 }
 
+@inline(always)
+priv fn uniform_repair(p: Peer) -> bool {
+    p.stable_rtt == 64 && p.spurious == 0 && p.variation <= 2 && p.srtt >= 50 && p.srtt < p.rto
+}
+
+@inline(always)
+priv fn repair_due(s: Slot, now: u64, srtt: u16) -> bool {
+    s.msg.mode <= UNORDERED && s.tries == 1 && s.stride == 0 && due_at(s) > now &&
+        now - s.born - s.queued_ms.to_u64() >= srtt.to_u64()
+}
+
 // When the application is already sending after processing its input,
 // look for missing feedback on a previously uniform unpaced path. Keep
 // the timer margin when only reading packets, so another ACK from this
 // same tick can still arrive. A late original disables the shortcut.
 priv fn repair_on_send(mut p: Peer) {
-    if p.stable_rtt < 64 || p.spurious != 0 || p.variation.to_u64() > 2 || p.srtt.to_u64() < 50 || p.srtt.to_u64() >= p.rto.to_u64() ||
-        p.scheduled || has_path(p) || p.tx_cursor != std.u16.MAX { return }
+    if !uniform_repair(p) || p.scheduled || has_path(p) || p.tx_cursor != std.u16.MAX { return }
     for s in mut p.tx {
-        if s.live && s.msg.mode <= UNORDERED && s.tries == 1 && s.stride == 0 && due_at(s) > p.now && p.now - s.born - s.queued_ms.to_u64() >= p.srtt.to_u64() {
+        if s.live && repair_due(s, p.now, p.srtt) {
             s.delay_ms = (p.now - s.born).to_u16()
         }
     }
