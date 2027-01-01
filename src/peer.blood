@@ -576,7 +576,11 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
             // Fresh progress on a later packet bounds the wait on a
             // variable path. Allow some reordering even with three skips.
             // Never extend a timer or act twice on the same ACK range.
-            let variable = p.peaks.prior != 0 && p.stable_rtt < 32 && !p.scheduled &&
+            // Small deviations or an isolated late ACK can break the
+            // steady run on a uniform path. Require either current RTT
+            // variation or a high peak in the last complete window.
+            let variable = (p.variation > 6 || p.peaks.prior > p.srtt + 10) &&
+                p.peaks.prior != 0 && p.stable_rtt < 32 && !p.scheduled &&
                 p.path.is_empty() && s.msg.mode == ORDERED && s.stride == 0 &&
                 p.srtt >= 40 && p.srtt < p.rto
             let elapsed = p.now - s.born

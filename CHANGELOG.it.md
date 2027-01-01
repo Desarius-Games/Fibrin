@@ -7,6 +7,7 @@ Il [manifest](src/package.blood) identifica la versione della libreria. Le note 
 ## 0.3.14
 
 - Lo stato del peer e dei tentativi occupa meno spazio. Gli invii ordinati tengono conto delle lacune nelle conferme.
+- Le piccole variazioni del tempo di andata e ritorno mantengono la gestione ordinaria dei pacchetti mancanti.
 
 ## 0.3.13
 

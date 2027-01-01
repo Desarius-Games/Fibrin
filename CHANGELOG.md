@@ -7,6 +7,7 @@ The [manifest](src/package.blood) identifies the library version. Host integrati
 ## 0.3.14
 
 - Peer and retry state use less storage. Ordered sends take gaps in the feedback into account.
+- Small changes in round trip time keep the ordinary handling of missing packets.
 
 ## 0.3.13
 
