@@ -4,6 +4,10 @@
 
 Il [manifest](src/package.blood) identifica la versione della libreria. Le note di integrazione spiegano come le applicazioni possono usare il nucleo esistente. Programmi host e SDK completi hanno una distribuzione separata. La cronologia parte dalla [base pubblica 0.3.6](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.10
+
+- I flussi secondari allocano memoria quando serve. Una sola conferma può coprire una sequenza ordinata contigua.
+
 ## 0.3.9
 
 - La memoria per regolare il ritmo viene allocata alla negoziazione. Gli otto flussi mantengono lo stato di consegna indipendente con meno memoria a riposo.

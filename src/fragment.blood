@@ -100,7 +100,7 @@ priv fn receive_part(mut p: Peer, frame: Message, data: [u8]) -> i32 {
         offset % stride != 0 || data.len() - PART_BYTES != std.num.min(stride, total - offset) { return BAD }
     let m = Message { mode: data[0], flow: frame.flow, seq: frame.seq }
     let f = m.flow.to_u64()
-    let floor = if m.mode == ORDERED { p.lanes[f].delivered } else { p.lanes[f].floor }
+    let floor = if m.mode == ORDERED { lane_state(p, f).delivered } else { lane_state(p, f).floor }
     // Test the sequence window before indexing the circular set of received ids
     if m.seq > floor && m.seq - floor > 256 { return BLOCK }
     if m.seq <= floor || (m.mode == UNORDERED && lane_has(p, f, m.seq)) {

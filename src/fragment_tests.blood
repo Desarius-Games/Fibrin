@@ -9,7 +9,7 @@ test "a distant fragment cannot alias a received unordered sequence" {
     assert b.input(wire[..23]) == 1 && b.event(mut wire) == 21 && b.poll(mut wire) == 17
     assert encode(mut wire, 7, 2, Message { mode: PART, seq: 258 }, last) == 30
     assert b.input(wire[..30]) == BLOCK && b.poll(mut wire) == 0
-    assert b.duplicates == 0 && b.rx_count == 0 && b.lanes[0].floor == 0
+    assert b.duplicates == 0 && b.rx_count == 0 && b.primary.floor == 0
     assert encode(mut wire, 7, 3, Message { mode: UNORDERED, seq: 1 }, b"b") == 23
     assert b.input(wire[..23]) == 1 && b.event(mut wire) == 21 && b.poll(mut wire) == 17
     assert encode(mut wire, 7, 4, Message { mode: PART, seq: 258 }, last) == 30

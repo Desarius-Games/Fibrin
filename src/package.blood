@@ -1,6 +1,6 @@
 Package {
     name: "fibrin"
-    version: "0.3.9"
+    version: "0.3.10"
     toolchain: "0.0.28"
     // C ABI 3. Only the functions exported by abi.blood are declared here.
     ffi: Ffi {

@@ -196,6 +196,7 @@ priv fn start_ordered(mut p: Peer, index: u64, m: Message, data: [u8]) {
 
 priv fn finish_ordered(mut p: Peer, count: u64, bytes: u64, size: u64) -> u64 {
     p.serial += count
+    p.direct = true
     p.tx_count = count
     p.tx_free = count
     // Slots retained after an older, larger burst may extend past this run.
@@ -217,15 +218,19 @@ priv fn can_bypass(p: Peer) -> bool {
 priv fn direct_ordered(mut p: Peer, m: Message, data: [u8], mut dst: [u8]) -> u64 {
     if !can_bypass(p) || p.serial == std.u64.MAX || data.len() > p.maximum() { return 0 }
     let lane = m.flow.to_u64()
-    if p.lanes[lane].ordered == std.u64.MAX { return 0 }
+    let state = lane_state(p, lane)
+    if state.ordered == std.u64.MAX { return 0 }
     let msg = m
-    msg.seq = p.lanes[lane].ordered + 1
+    msg.seq = state.ordered + 1
     let size = header_size(ORDERED, wide(p.packet + 1, msg.seq)) + data.len()
     if dst.len() < size { return 0 }
     p.packet += 1
-    p.lanes[lane].ordered = msg.seq
+    state.ordered = msg.seq
+    store_lane(mut p, lane, state)
     start_ordered(mut p, 0, msg, data)
-    let _ = encode(mut dst, p.session, p.packet, msg, data)
+    let header = write_prefix(mut dst, p.session, p.packet, msg)
+    std.bytes.store_u16_le_slice(mut dst, header - 2, data.len().to_u16())
+    let _ = std.slice.copy_from(mut dst[header..], data)
     finish_ordered(mut p, 1, data.len(), size)
 }
 
@@ -235,7 +240,8 @@ priv fn send_run(mut p: Peer, src: [u8], mut dst: [u8]) -> u64 {
     if !can_bypass(p) || (p.features & GROUPS) == 0 || src.len() < 40 ||
         src.len() > p.limit + MAX_GROUP * 18 || src[1] >= 8 { return 0 }
     let lane = src[1].to_u64()
-    let floor = p.lanes[lane].ordered
+    let state = lane_state(p, lane)
+    let floor = state.ordered
     if floor == std.u64.MAX { return 0 }
     let count: u64 = 0
     let at: u64 = 0
@@ -254,7 +260,8 @@ priv fn send_run(mut p: Peer, src: [u8], mut dst: [u8]) -> u64 {
     if count < 2 || floor > std.u64.MAX - count || p.serial > std.u64.MAX - count ||
         size > std.num.min(p.limit, dst.len()) { return 0 }
     p.packet += 1
-    p.lanes[lane].ordered += count
+    state.ordered += count
+    store_lane(mut p, lane, state)
     let msg = Message { mode: GROUP, flow: src[1], seq: floor + 1 }
     let out = write_prefix(mut dst, p.session, p.packet, msg)
     std.bytes.store_u16_le_slice(mut dst, out - 2, (size - header).to_u16())
@@ -292,7 +299,7 @@ priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) 
         p.controls || !p.acks.is_empty() || !p.refreshes.is_empty() ||
         (p.tx_count != 0 && p.next() <= p.now) { return 0 }
     let flow = (src[5] >> 3) & 7
-    let floor = p.lanes[flow.to_u64()].delivered
+    let floor = lane_state(p, flow.to_u64()).delivered
     let first: u64 = 0
     let total: u64 = 0
     let count: u64 = 0
@@ -334,7 +341,7 @@ priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) 
         }
     }
     p.serial += total
-    p.lanes[flow.to_u64()].delivered = seq
+    delivered_through(mut p, flow.to_u64(), seq)
     p.delivered_bytes += bytes
     p.rx_bytes += src.len() - 2 * count
     p.input_count += count
@@ -351,15 +358,25 @@ priv fn single_ordered(mut p: Peer, packet: [u8], mut wire: [u8], mut events: [u
     let data = packet[frame.start..frame.end]
     let f = frame.msg.flow.to_u64()
     if data.len() > receive_maximum(p) || events.len() < 22 + data.len() ||
-        frame.msg.seq - 1 != p.lanes[f].delivered { return 0 }
+        frame.msg.seq - 1 != lane_state(p, f).delivered { return 0 }
     let length = event_bytes(mut events[2..], frame.msg, data)
     std.bytes.store_u16_le_slice(mut events, 0, length.to_u16())
     p.serial += 1
-    p.lanes[f].delivered = frame.msg.seq
+    delivered_through(mut p, f, frame.msg.seq)
     p.delivered_bytes += data.len()
     p.rx_bytes += packet.len()
     p.input_count += 1
     immediate_ack(mut p, frame.packet, 1, mut wire)
+}
+
+// Exact length-prefixed short ACK for the only outstanding datagram.
+// A direct run has one nonzero packet number and no credits or trailers.
+// Any other record (including a wide ACK) goes through ordinary ingest.
+priv fn matches_run_ack(p: Peer, src: [u8]) -> bool {
+    src.len() == 19 && p.direct && std.bytes.load_u16_le(src, 0) == 17 &&
+        src[2] == 'F' && src[3] == 'B' && src[4] == WIRE_VERSION && src[5] == 0 &&
+        std.bytes.load_u64_le(src, 6) == p.session &&
+        std.bytes.load_u32_le(src, 14).to_u64() == p.tx[0].packets[0] && src[18] == 0
 }
 
 // One handle lease and clock update for an entire service pass
@@ -382,6 +399,12 @@ pub fn step(handle: u64, now: u64, incoming: [u8], offers: [u8], mut wire: [u8],
         if result[3] != 0 {
             result[2] = 2 + std.bytes.load_u16_le(wire, 0).to_u64()
             result[0] = incoming.len()
+        } else if matches_run_ack(p[0], incoming) {
+            let packet = p[0].tx[0].packets[0]
+            status = confirm(mut p[0], packet, packet)
+            p[0].rx_bytes += 17
+            p[0].input_count += 1
+            result[0] = 19
         } else if offers.is_empty() && events.len() >= 22 && wire.len() >= 27 && incoming.len() >= 12 &&
             std.bytes.load_u16_le(incoming, 0).to_u64() == incoming.len() - 2 && immediate_event(p[0], incoming[2..]) {
             result[2] = single_ordered(mut p[0], incoming[2..], mut wire, mut events)

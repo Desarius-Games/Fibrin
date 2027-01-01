@@ -30,7 +30,7 @@ test "sequence exhaustion terminates without reusing a transmission number" {
     assert a.poll(mut buf) == CLOSED
     assert a.pending() == 1
     let c = Peer.open(1)
-    c.lanes[2].ordered = std.u64.MAX
+    store_lane(mut c, 2, Lane { ordered: std.u64.MAX })
     assert c.send(Message { mode: ORDERED, flow: 2 }, b"") == CLOSED
 }
 
@@ -222,7 +222,7 @@ test "a full receive flow admits no part of a group and acknowledges none" {
     }
     assert b.poll(mut buf) == 17
     a.packet = 126
-    a.lanes[0].ordered = 126
+    a.primary.ordered = 126
     for _ in 0..2 { assert a.send(Message { mode: ORDERED }, b"") == 1 }
     assert a.poll(mut buf) == 26
     assert b.input(buf[..26]) == BLOCK && b.rx.len() == 126
@@ -235,8 +235,8 @@ test "a group with a corrupt tail cannot deliver a prefix or wrap the sequence" 
     let a = Peer.open(6)
     let b = Peer.open(6)
     let buf: [u8; 1200] = [0; 1200]
-    a.lanes[0].ordered = std.u64.MAX - 2
-    b.lanes[0].delivered = std.u64.MAX - 2
+    a.primary.ordered = std.u64.MAX - 2
+    b.primary.delivered = std.u64.MAX - 2
     for _ in 0..2 { assert a.send(Message { mode: ORDERED }, b"x") == 1 }
     assert a.poll(mut buf) == 36
     buf[33] = 2
@@ -247,7 +247,7 @@ test "a group with a corrupt tail cannot deliver a prefix or wrap the sequence" 
     std.bytes.store_u64_le_slice(mut buf, 20, std.u64.MAX - 1)
     assert b.input(buf[..36]) == 1
     assert b.event(mut buf) == 21 && b.event(mut buf) == 21
-    assert b.lanes[0].delivered == std.u64.MAX
+    assert b.primary.delivered == std.u64.MAX
 }
 
 test "group admission skips already queued members across a gap" {

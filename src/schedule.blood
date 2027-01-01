@@ -34,8 +34,8 @@ priv fn precedes(p: Peer, candidate: u64, chosen: u64) -> bool {
     if a.flow != b.flow {
         let i = a.flow.to_u64()
         let j = b.flow.to_u64()
-        if (p.packet & 7) == 7 && p.lanes[i].served != p.lanes[j].served {
-            return p.lanes[i].served < p.lanes[j].served
+        if (p.packet & 7) == 7 && lane_state(p, i).served != lane_state(p, j).served {
+            return lane_state(p, i).served < lane_state(p, j).served
         }
         if p.priority[i] != p.priority[j] {
             return p.priority[i] < p.priority[j]
