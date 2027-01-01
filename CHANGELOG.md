@@ -7,6 +7,7 @@ The [manifest](src/package.blood) identifies the library version. Host integrati
 ## 0.3.12
 
 - Blood and C now share the same service step. Fibrin can recover earlier when round trips are stable.
+- Reuse storage during repeated sends and validate compact groups without decoding every record twice.
 
 ## 0.3.11
 

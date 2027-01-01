@@ -7,6 +7,7 @@ Il [manifest](src/package.blood) identifica la versione della libreria. Le note 
 ## 0.3.12
 
 - Blood e C usano la stessa procedura di servizio. Fibrin può anticipare il recupero quando i tempi di andata e ritorno sono stabili.
+- Gli invii ripetuti riutilizzano la memoria. I gruppi compatti vengono controllati senza decodificare due volte ogni elemento.
 
 ## 0.3.11
 

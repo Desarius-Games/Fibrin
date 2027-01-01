@@ -239,18 +239,25 @@ priv fn vacant(slots: Vec<Slot>, m: Message, head: bool) -> u64 {
     free
 }
 
-priv fn put(mut slots: Vec<Slot>, index: u64, m: Message, data: [u8], stamp: u64, now: u64) {
+// Keep allocation and length changes outside the repeated-send path.
+@inline(never)
+priv fn resize_slot(mut slots: Vec<Slot>, index: u64, data: [u8]) {
     if index == slots.len() {
         // An implicit first push reserves four full records even when
         // there is only one packet in flight.
         if slots.cap() == 0 { slots = Vec.with_capacity(1) }
         slots.push(Slot {})
     }
-    if slots[index].data.len() == data.len() {
+    slots[index].data.clear()
+    slots[index].data.push_bytes(data)
+}
+
+@inline(always)
+priv fn put(mut slots: Vec<Slot>, index: u64, m: Message, data: [u8], stamp: u64, now: u64) {
+    if index < slots.len() && slots[index].data.len() == data.len() {
         let _ = std.slice.copy_from(mut slots[index].data[..], data)
     } else {
-        slots[index].data.clear()
-        slots[index].data.push_bytes(data)
+        resize_slot(mut slots, index, data)
     }
     slots[index].live = true
     slots[index].stride = 0

@@ -119,9 +119,18 @@ priv fn valid_prefix(wire: [u8], session: u64) -> bool {
 // Short reliable data without feedback. Both the immediate event path
 // and regular input use this exact validation before touching any state.
 priv fn short_reliable(wire: [u8], session: u64) -> Option<Frame> {
-    if wire.len() < 22 || wire.len() > MAX_DATA + 22 || !valid_prefix(wire, session) { return .None }
+    short_data(wire, session, false)
+}
+
+// A group has the same short header, but uses the negotiated datagram
+// limit. Each member is checked separately by group_size.
+@inline(always)
+priv fn short_data(wire: [u8], session: u64, group: bool) -> Option<Frame> {
+    if wire.len() < 22 || !valid_prefix(wire, session) { return .None }
     let kind = wire[3] & 199
-    if kind != ORDERED && kind != UNORDERED { return .None }
+    if group {
+        if kind != GROUP { return .None }
+    } else if (kind != ORDERED && kind != UNORDERED) || wire.len() > MAX_DATA + 22 { return .None }
     let packet = std.bytes.load_u32_le(wire, 12).to_u64()
     let seq = std.bytes.load_u32_le(wire, 16).to_u64()
     if packet == 0 || seq == 0 || std.bytes.load_u16_le(wire, 20).to_u64() != wire.len() - 22 { return .None }

@@ -42,7 +42,7 @@ priv fn repair_on_send(mut p: Peer) {
     if p.stable_rtt < 64 || p.spurious != 0 || p.variation > 2 || p.srtt < 50 || p.srtt >= p.rto ||
         p.scheduled || has_path(p) || p.tx_cursor != std.u16.MAX { return }
     for s in mut p.tx {
-        if s.live && s.tries == 1 && s.stride == 0 && s.due > p.now && p.now - s.initial >= p.srtt {
+        if s.live && s.msg.mode <= UNORDERED && s.tries == 1 && s.stride == 0 && s.due > p.now && p.now - s.initial >= p.srtt {
             s.due = p.now
         }
     }

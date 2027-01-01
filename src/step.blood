@@ -55,6 +55,7 @@ priv fn immediate_event(p: Peer, wire: [u8]) -> bool {
 
 // Keep each member in its own retry slot even when its first transmission
 // bypasses the scheduler. No receipt id, fragmentation or queue reordering.
+@inline(always)
 priv fn start_ordered(mut p: Peer, index: u64, m: Message, data: [u8], due: u64) {
     put(mut p.tx, index, m, data, p.serial + index + 1, p.now)
     p.tx[index].tries = 1
@@ -65,6 +66,7 @@ priv fn start_ordered(mut p: Peer, index: u64, m: Message, data: [u8], due: u64)
     p.tx[index].highest = p.packet
 }
 
+@inline(always)
 priv fn finish_ordered(mut p: Peer, count: u64, bytes: u64, size: u64, packets: u64) -> u64 {
     p.serial += count
     p.direct = true
@@ -81,11 +83,13 @@ priv fn finish_ordered(mut p: Peer, count: u64, bytes: u64, size: u64, packets: 
     size
 }
 
+@inline(always)
 priv fn can_bypass(p: Peer) -> bool {
     p.tx_count == 0 && !has_path(p) && !p.scheduled && !p.probing && p.acks.is_empty() &&
         !has_refresh(p) && p.burst < 64 && p.packet < std.u64.MAX
 }
 
+@inline(always)
 priv fn direct_ordered(mut p: Peer, m: Message, data: [u8], mut dst: [u8]) -> u64 {
     if !can_bypass(p) || p.serial == std.u64.MAX || data.len() > p.maximum() { return 0 }
     let lane = m.flow.to_u64()
@@ -214,6 +218,7 @@ priv fn send_run(mut p: Peer, src: [u8], mut dst: [u8]) -> u64 {
 }
 
 // The caller has reserved a full extended ACK and a burst slot.
+@inline(always)
 priv fn immediate_ack(mut p: Peer, first: u64, count: u64, mut wire: [u8]) -> u64 {
     let n = write_prefix(mut wire[2..], p.session, first, Message {})
     wire[n + 1] = (count - 1).to_u8()
@@ -244,7 +249,9 @@ priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) 
         at += 2
         if n > p.receive_limit || n > src.len() - at { return 0 }
         let wire = src[at..at + n]
-        let .Some(frame) = decode(wire, p.session, p.packet) else { return 0 }
+        let .Some(frame) = (if n >= 4 && (wire[3] & 199) == GROUP {
+            short_data(wire, p.session, true)
+        } else { decode(wire, p.session, p.packet) }) else { return 0 }
         if frame.msg.mode != GROUP || frame.first != 0 || frame.msg.flow != flow ||
             frame.msg.seq - 1 != floor + total { return 0 }
         if at == 2 { first = frame.packet }
@@ -304,6 +311,7 @@ priv fn single_reliable(mut p: Peer, packet: [u8], mut wire: [u8], mut events: [
 // Exact length-prefixed short ACK for the only outstanding run.
 // The range must cover the entire run, with no credits or trailers.
 // Any other record (including a wide ACK) goes through ordinary ingest.
+@inline(always)
 priv fn matches_run_ack(p: Peer, src: [u8]) -> bool {
     src.len() == 19 && p.direct && std.bytes.load_u16_le(src, 0) == 17 &&
         src[2] == 'F' && src[3] == 'B' && src[4] == WIRE_VERSION && src[5] == 0 &&
@@ -314,6 +322,7 @@ priv fn matches_run_ack(p: Peer, src: [u8]) -> bool {
 
 // Native callers and the ABI share admission, input, feedback and deadlines.
 // Preflight even before taking a handle, preserving ABI error precedence.
+@inline(always)
 priv fn prepare_step(incoming: [u8], offers: [u8], wire: [u8], events: [u8], mut result: [u64]) -> i32 {
     if result.len() != 5 { return BAD }
     for i in 0..4 { result[i] = 0 }
@@ -330,6 +339,7 @@ pub fn Peer.step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wire: 
     service_step(mut p, now, incoming, offers, mut wire, mut events, mut result)
 }
 
+@inline(always)
 priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wire: [u8], mut events: [u8], mut result: [u64]) -> i32 {
     let status = p.advance(now)
     if status > 0 && !incoming.is_empty() {
@@ -345,6 +355,8 @@ priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wi
             p.rx_bytes += 17
             p.input_count += 1
             result[0] = 19
+            if offers.is_empty() && p.rx_count == 0 && p.acks.is_empty() && !has_refresh(p) &&
+                p.rx_expiry == std.u64.MAX { return 1 }
         } else if offers.is_empty() && events.len() >= 22 && wire.len() >= 27 && incoming.len() >= 12 &&
             std.bytes.load_u16_le(incoming, 0).to_u64() == incoming.len() - 2 && immediate_event(p, incoming[2..]) {
             result[2] = single_reliable(mut p, incoming[2..], mut wire, mut events)
@@ -367,8 +379,8 @@ priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wi
     if status > 0 && !offers.is_empty() {
         if offers.len() >= 20 && (offers[0] == RAW || offers[0] == ORDERED) && wire.len() >= 12 &&
             std.bytes.load_u16_le(offers, 2).to_u64() == offers.len() - 20 {
-            let m = read_event(offers)
-            if m.valid() && m.seq == 0 {
+            if offers[1] < 8 && std.bytes.load_u64_le(offers, 4) == 0 && std.bytes.load_u64_le(offers, 12) == 0 {
+                let m = Message { mode: offers[0], flow: offers[1] }
                 let n = if m.mode == RAW {
                     p.try_raw(m.flow, offers[20..], mut wire[2..])
                 } else {
@@ -382,8 +394,10 @@ priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wi
             }
         }
         if result[1] == 0 && offers.len() >= 40 && offers[0] == ORDERED && wire.len() >= 28 {
-            result[2] = send_run(mut p, offers, mut wire)
-            if result[2] != 0 || queue_run(mut p, offers) { result[1] = offers.len() }
+            if p.tx_count == 0 {
+                result[2] = send_run(mut p, offers, mut wire)
+                if result[2] != 0 { result[1] = offers.len() }
+            } else if queue_run(mut p, offers) { result[1] = offers.len() }
         }
         if result[1] == 0 { status = ingest(mut p, offers, false, mut result[1]) }
         if result[2] == 0 && status > 0 { repair_on_send(mut p) }
