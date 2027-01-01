@@ -215,8 +215,12 @@ priv fn store_lane(mut p: Peer, f: u64, state: Lane) {
     }
 }
 
+priv fn latest_ordered(primary: u64, flows: Vec<FlowTable>, f: u64) -> u64 {
+    if f == 0 { primary } else if flows.is_empty() || flows[0].others.is_empty() { 0 } else { flows[0].others[f - 1].ordered }
+}
+
 priv fn ordered_sequence(p: Peer, f: u64) -> u64 {
-    if f == 0 { p.primary.ordered } else if p.flows.is_empty() || p.flows[0].others.is_empty() { 0 } else { p.flows[0].others[f - 1].ordered }
+    latest_ordered(p.primary.ordered, p.flows, f)
 }
 
 priv fn sent_through(mut p: Peer, f: u64, seq: u64) {
@@ -590,6 +594,9 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 let bound = if s.skips >= 3 {
                     std.num.max(peak - peak / 10, rtt)
                 } else if s.tries == 1 { peak + std.num.max(4, peak / 13) } else { peak + 3 }
+                if s.tries >= 3 && window_pressure(p.primary.ordered, p.flows, s.msg) {
+                    bound = std.num.min(bound, pressure_delay(peak, rtt))
+                }
                 let target = s.last_ms.to_u64() + std.num.max(50, bound)
                 s.delay_ms = std.num.min(s.delay_ms.to_u64(), std.num.max(elapsed, target)).to_u16()
             } else if s.skips >= 3 { s.delay_ms = elapsed.to_u16() }

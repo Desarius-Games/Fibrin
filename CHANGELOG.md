@@ -4,6 +4,10 @@
 
 The [manifest](src/package.blood) identifies the library version. Host integration notes describe how applications can use the existing core. Host programs and full SDKs are distributed separately. The history starts from the [0.3.6 public baseline](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.17
+
+- Limit repeated recovery work when the flow is under pressure and keep other ready work moving.
+
 ## 0.3.16
 
 - Allow the missing head of an ordered group to fill a gap even at the flow limit.

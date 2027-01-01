@@ -48,16 +48,30 @@ priv fn retry_delay(p: Peer, tries: u64) -> u64 {
     std.num.min(2000, interval << backoff)
 }
 
-// A later packet was acknowledged during this attempt. On a variable
-// path another exponential wait for the ordered head can fill the receive
-// window and silence that feedback. Limit the wait only after the third
-// and fourth transmissions. Without new progress keep regular backoff.
+// This is a risk estimate, not the receiver's actual occupancy. Leave
+// room for three more full groups (48 of 128 slots) on this flow.
+priv fn window_pressure(primary: u64, flows: Vec<FlowTable>, m: Message) -> bool {
+    let high = latest_ordered(primary, flows, m.flow.to_u64())
+    high > m.seq && high - m.seq >= 128 - 3 * MAX_GROUP
+}
+
+priv fn pressure_delay(peak: u64, rtt: u64) -> u64 {
+    std.num.max(50, std.num.max(rtt, peak - peak / 5))
+}
+
+// skips belongs to the attempt just completed. Never carry the fast
+// timer into another retry without fresh progress on later packets.
+// Stop after transmission seven, even if the flow remains backed up.
 priv fn slot_delay(p: Peer, index: u64, tries: u64) -> u64 {
     let delay = retry_delay(p, tries)
-    if tries >= 2 && tries <= 3 && p.tx[index].skips != 0 &&
+    if tries >= 2 && tries <= 6 && p.tx[index].skips != 0 &&
         p.tx[index].msg.mode == ORDERED && p.tx[index].stride == 0 &&
         p.peaks.prior != 0 && p.stable_rtt < 32 && !has_path(p) && !p.scheduled {
-        return std.num.min(delay, std.num.max(p.rto.to_u64(), first_delay(p)))
+        if p.srtt >= 40 && p.srtt < p.rto && window_pressure(p.primary.ordered, p.flows, p.tx[index].msg) {
+            let peak = std.num.max(p.peaks.recent.to_u64(), p.peaks.prior.to_u64())
+            return std.num.min(delay, pressure_delay(peak, p.srtt.to_u64()))
+        }
+        if tries <= 3 { return std.num.min(delay, std.num.max(p.rto.to_u64(), first_delay(p))) }
     }
     delay
 }
