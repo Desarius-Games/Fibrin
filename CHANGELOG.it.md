@@ -4,6 +4,10 @@
 
 Il [manifest](src/package.blood) identifica la versione della libreria. Le note di integrazione spiegano come le applicazioni possono usare il nucleo esistente. Programmi host e SDK completi hanno una distribuzione separata. La cronologia parte dalla [base pubblica 0.3.6](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.27 · Integrazione con il nucleo 0.3.26
+
+- Usa la stessa origine temporale monotona per tutta la sessione. Rileggi la scadenza dopo ogni gruppo anche durante il traffico continuo.
+
 ## 0.3.26
 
 - Attiva il credito continuo con `fibrin_advance_ns` e leggi la prossima scadenza con `fibrin_next_ns`. Resta disponibile l’interfaccia in millisecondi.
