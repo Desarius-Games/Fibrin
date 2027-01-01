@@ -247,11 +247,20 @@ pub fn Peer.advance(mut p: Peer, now: u64) -> i32 {
         p.burst = 0
         p.rtt_counted = false
         p.tx_cursor = std.u16.MAX
-        if has_path(p) { advance_path(mut p, now) }
-        if now - p.now >= 5000 { p.stable_rtt = 0; p.peaks = Peaks {}; p.trim() }
+        if has_path(p) || now - p.now >= 5000 || now >= p.rx_expiry || now >= p.tx_expiry {
+            return advance_extended(mut p, now)
+        }
         p.now = now
-        if now >= p.rx_expiry || now >= p.tx_expiry { return expire_peer(mut p) }
     }
+    1
+}
+
+@inline(never)
+priv fn advance_extended(mut p: Peer, now: u64) -> i32 {
+    if has_path(p) { advance_path(mut p, now) }
+    if now - p.now >= 5000 { p.stable_rtt = 0; p.peaks = Peaks {}; p.trim() }
+    p.now = now
+    if now >= p.rx_expiry || now >= p.tx_expiry { return expire_peer(mut p) }
     1
 }
 
@@ -498,7 +507,10 @@ priv fn update_rtt(mut average: u16, mut deviation: u16, mut timeout: u16, mut s
 @inline(always)
 priv fn release_direct(mut p: Peer) {
     let extra = p.tx[p.tx_count.to_u64() - 1].history[0] - p.tx[0].history[0]
-    for i in 0..p.tx_count.to_u64() { p.tx[i].live = false }
+    // A dense ACK always covers at least the first slot. Keep the
+    // common one-message release outside the remaining slot loop.
+    p.tx[0].live = false
+    for i in 1..p.tx_count.to_u64() { p.tx[i].live = false }
     p.confirmed += p.tx_count.to_u64()
     p.tx_count = 0
     p.tx_free = 0
@@ -592,9 +604,12 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 let peak = std.num.max(p.peaks.recent.to_u64(), p.peaks.prior.to_u64())
                 let rtt = p.srtt.to_u64()
                 let bound = if s.skips >= 3 {
-                    std.num.max(peak - peak / 10, rtt)
+                    // On the first attempt three skips can still be
+                    // reordering. Keep more of the observed RTT peak.
+                    let margin = if s.tries == 1 { peak / 16 } else { peak / 10 }
+                    std.num.max(peak - margin, rtt)
                 } else if s.tries == 1 { peak + std.num.max(4, peak / 13) } else { peak + 3 }
-                if s.tries >= 3 && window_pressure(p.primary.ordered, p.flows, s.msg) {
+                if s.tries >= 3 && window_pressure(p.primary.ordered, p.flows, s.msg, s.tries.to_u64()) {
                     bound = std.num.min(bound, pressure_delay(peak, rtt))
                 }
                 let target = s.last_ms.to_u64() + std.num.max(50, bound)

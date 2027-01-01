@@ -48,11 +48,13 @@ priv fn retry_delay(p: Peer, tries: u64) -> u64 {
     std.num.min(2000, interval << backoff)
 }
 
-// This is a risk estimate, not the receiver's actual occupancy. Leave
-// room for three more full groups (48 of 128 slots) on this flow.
-priv fn window_pressure(primary: u64, flows: Vec<FlowTable>, m: Message) -> bool {
+// Infer pressure from later offers on this flow. Keep one group of
+// headroom on transmission three. Repeated loss beyond that needs
+// room for three groups, before further ACKs can dry up.
+priv fn window_pressure(primary: u64, flows: Vec<FlowTable>, m: Message, attempt_no: u64) -> bool {
     let high = latest_ordered(primary, flows, m.flow.to_u64())
-    high > m.seq && high - m.seq >= 128 - 3 * MAX_GROUP
+    let room = if attempt_no == 3 { MAX_GROUP } else { 3 * MAX_GROUP }
+    high > m.seq && high - m.seq >= 128 - room
 }
 
 priv fn pressure_delay(peak: u64, rtt: u64) -> u64 {
@@ -67,7 +69,7 @@ priv fn slot_delay(p: Peer, index: u64, tries: u64) -> u64 {
     if tries >= 2 && tries <= 6 && p.tx[index].skips != 0 &&
         p.tx[index].msg.mode == ORDERED && p.tx[index].stride == 0 &&
         p.peaks.prior != 0 && p.stable_rtt < 32 && !has_path(p) && !p.scheduled {
-        if p.srtt >= 40 && p.srtt < p.rto && window_pressure(p.primary.ordered, p.flows, p.tx[index].msg) {
+        if p.srtt >= 40 && p.srtt < p.rto && window_pressure(p.primary.ordered, p.flows, p.tx[index].msg, tries + 1) {
             let peak = std.num.max(p.peaks.recent.to_u64(), p.peaks.prior.to_u64())
             return std.num.min(delay, pressure_delay(peak, p.srtt.to_u64()))
         }
