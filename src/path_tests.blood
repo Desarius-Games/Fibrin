@@ -182,6 +182,25 @@ test "precision credits cannot shorten a negotiated byte hold" {
     assert p.poll(mut w) == 0 && p.next_ns() == due
 }
 
+test "adaptive capacity still obeys the path budget and rejects host pacing" {
+    let a = Peer.open(732)
+    let x: [u8; 24] = [0; 24]
+    let y: [u8; 24] = [0; 24]
+    assert offer(732, 1, Profile { supported: 31, required: PACING }, mut x) == 24
+    assert offer(732, 2, Profile { supported: 31 }, mut y) == 24
+    assert a.negotiate(x, y) == 1 && a.budget(12000, 28) == 1 && a.adaptive() == 1
+    let w: [u8; 1200] = [0; 1200]
+    let body: [u8; 1160] = [9; 1160]
+    assert a.host_raw(1, body, mut w) == INCOMPATIBLE && a.stat(35) == 0
+    for _ in 0..3 { assert a.send(Message { mode: RAW }, body) == 1 }
+    assert a.poll(mut w) > 0 && a.poll(mut w) > 0
+    for _ in 0..48 { feedback(mut a, 1) }
+    assert a.stat(56) == 512000 && a.poll(mut w) == 0
+    let due = a.next_ns()
+    assert due > 1000000 && due == a.next() * 1000000
+    assert a.advance_ns(500000) == 1 && a.poll(mut w) == 0 && a.next_ns() == due
+}
+
 // SPDX-License-Identifier: MPL-2.0
 // Alternative commercial terms are available from Desarius Games S.R.L.
 // https://desarius.games/licensing/

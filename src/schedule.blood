@@ -7,18 +7,72 @@ pub const BULK: u8 = 3
 
 // With an explicit fine clock a peer can save up to 16 credits. Whole
 // slots repay spent credits. Never bank fractions across a full bucket.
-// Two distinct millisecond boundaries imply more than 64 elapsed slots.
+// Crossing two millisecond boundaries repays even a full bucket.
 priv const MS_NS: u64 = 1000000
 priv const SLOT_NS: u64 = MS_NS / 64
 priv const CAPACITY: u8 = 16
 
+// Opt in before I/O. The standard fine clock remains fixed at 64k/s.
+pub fn Peer.adaptive(mut p: Peer) -> i32 {
+    if p.closed() { return CLOSED }
+    if p.now != 0 || p.offset_ns != 0 || p.sent_count != 0 || p.input_count != 0 ||
+        p.tx_count != 0 || p.burst != 0 { return BAD }
+    p.flags |= FLAG_ADAPTIVE | FLAG_FINE_CLOCK
+    1
+}
+
+@inline(always)
+priv fn normal_rate(mut p: Peer) {
+    p.good_acks = 0
+    p.until_ack = 0
+}
+
+// Count real datagrams, including feedback and retries. Without another
+// clean confirmation, elevated rates can cover at most one bucket.
+@inline(always)
+priv fn charge_wire(mut p: Peer, packets: u8) {
+    p.burst += packets
+    if p.until_ack != 0 {
+        if packets >= p.until_ack { normal_rate(mut p) }
+        else { p.until_ack -= packets }
+    }
+}
+
+@inline(always)
+priv fn rate_shift(p: Peer) -> u64 {
+    p.good_acks.to_u64() / 16
+}
+
+// One sample per newly confirmed range, regardless of the message count.
+// A renewal needs fresh ACKs. Neither elapsed time nor local sends prove
+// delivery. Path windows, byte tokens and receiver credit still gate emit.
+priv fn feedback(mut p: Peer, elapsed: u64) {
+    if elapsed > 1 || p.tx_count > 16 {
+        normal_rate(mut p)
+        return
+    }
+    p.until_ack = CAPACITY
+    if p.good_acks < 48 && p.burst >= 2 { p.good_acks += 1 }
+}
+
+// Carry is denominated in 1/15625 of a credit at every speed. A change
+// never grants a credit. Deadlines round up even at a fractional slot.
+@inline(always)
+priv fn credit_delay(p: Peer, slots: u64) -> u64 {
+    let factor = 1u64 << rate_shift(p)
+    (slots * SLOT_NS - p.carry_ns.to_u64() + factor - 1) >> rate_shift(p)
+}
+
 @inline(always)
 priv fn refill(mut p: Peer, ms: u64, offset: u64) {
+    if p.until_ack != 0 && ms != p.now &&
+        (ms - p.now > 1 || offset >= p.offset_ns.to_u64()) { normal_rate(mut p) }
     if p.burst == 0 || ms - p.now > 1 {
         p.burst = 0
         p.carry_ns = 0
     } else {
-        let elapsed = (ms - p.now) * MS_NS + offset - p.offset_ns.to_u64() + p.carry_ns.to_u64()
+        let delta = (ms - p.now) * MS_NS + offset - p.offset_ns.to_u64()
+        let elapsed = (delta << rate_shift(p)) + p.carry_ns.to_u64()
         let slots = elapsed / SLOT_NS
         if slots >= p.burst.to_u64() {
             p.burst = 0
@@ -57,7 +111,7 @@ pub fn Peer.next_ns(p: Peer) -> u64 {
     let wait = p.offset_ns.to_u64()
     if p.burst >= p.burst_limit() {
         if !p.fine_clock() { wait = MS_NS }
-        else { wait += SLOT_NS - p.carry_ns.to_u64() }
+        else { wait += credit_delay(p, 1) }
     }
     if wait > std.u64.MAX - base { return std.u64.MAX }
     base + wait
@@ -65,13 +119,13 @@ pub fn Peer.next_ns(p: Peer) -> u64 {
 
 // Optional advice for a host about to start a fresh burst. Let four
 // datagrams leave immediately, then keep one datagram of headroom in
-// the 64-per-ms budget. This never changes the mandatory next() timer.
+// the current datagram budget. This never changes the mandatory next() timer.
 pub fn Peer.offer_at_ns(p: Peer) -> u64 {
     if p.burst < 4 || p.burst >= p.burst_limit() || p.tx_count != 0 || p.closed() ||
         p.scheduled() || has_path(p) || p.probing() || p.splits != 0 || has_refresh(p) ||
         p.now >= std.u64.MAX / 1000000 { return 0 }
     if p.fine_clock() {
-        let delay = p.offset_ns.to_u64() + (p.burst - 3).to_u64() * SLOT_NS - p.carry_ns.to_u64()
+        let delay = p.offset_ns.to_u64() + credit_delay(p, (p.burst - 3).to_u64())
         if std.u64.MAX - p.now * MS_NS < delay { return 0 }
         return p.now * MS_NS + delay
     }

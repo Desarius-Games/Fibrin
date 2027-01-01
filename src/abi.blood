@@ -69,6 +69,16 @@ pub fn trim(handle: u64) -> i32 {
     } ?? INVALID_HANDLE
 }
 
+@export("fibrin_host_raw")
+pub fn host_raw(handle: u64, now: u64, flow: u8, data: [u8], mut dst: [u8]) -> i32 {
+    let .Some(state) = std.hot.try_box_take<Box<Peer>>(handle) else { return INVALID_HANDLE }
+    let p = state.view_of_mut()
+    let status = p[0].advance(now)
+    let result = if status < 0 { status } else { p[0].host_raw(flow, data, mut dst) }
+    if std.hot.try_box_put(handle, move state) is .Some(_) { return INVALID_HANDLE }
+    result
+}
+
 @export("fibrin_send")
 pub fn send(handle: u64, now: u64, mode: u8, flow: u8, key: u32, generation: u32, seq: u64, data: [u8]) -> i32 {
     std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
@@ -95,6 +105,14 @@ pub fn stat(handle: u64, index: u32) -> u64 {
 @export("fibrin_next")
 pub fn next(handle: u64) -> u64 {
     std.hot.try_with_box<Box<Peer>, u64>(handle) { state => state.view().next() } ?? std.u64.MAX
+}
+
+@export("fibrin_adaptive")
+pub fn adaptive(handle: u64) -> i32 {
+    std.hot.try_with_box_mut<Box<Peer>, i32>(handle) { state =>
+        let p = state.view_of_mut()
+        p[0].adaptive()
+    } ?? INVALID_HANDLE
 }
 
 @export("fibrin_advance_ns")

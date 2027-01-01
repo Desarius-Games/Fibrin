@@ -100,14 +100,12 @@ pub struct Peer {
     extensions: Vec<Extensions> = []
     flags: u8 = 0
     reason: u8 = 0
-    // A dense, untracked ordered run sent in consecutive packets. Valid until
-    // a queue change, a retry, or feedback requiring the regular scan.
-    direct: bool = false
     receive_turn: u8 = 0
     stable_rtt: u8 = 0
-    rtt_counted: bool = false
     burst: u8 = 0  // Spent datagrams. Every wire path charges here.
     splits: u8 = 0 // At most one outbound transfer per flow.
+    good_acks: u8 = 0 // 16 new confirmations per rate step, capped at 48.
+    until_ack: u8 = 0 // Remaining sends before fresh feedback is required.
     offset_ns: u32 = 0
     carry_ns: u16 = 0
     peaks: Peaks = Peaks {}
@@ -243,6 +241,13 @@ priv const FLAG_SCHEDULED: u8 = 4
 priv const FLAG_CONTROLS: u8 = 8
 priv const FLAG_NEGOTIATED: u8 = 16
 priv const FLAG_FINE_CLOCK: u8 = 32
+priv const FLAG_ADAPTIVE: u8 = 64
+priv const FLAG_DIRECT: u8 = 128
+
+// A dense, untracked ordered run sent in consecutive packets. Valid until
+// a queue change, a retry, or feedback requiring the regular scan.
+@inline(always)
+pub fn Peer.direct(p: Peer) -> bool { (p.flags & FLAG_DIRECT) != 0 }
 
 @inline(always)
 pub fn Peer.closed(p: Peer) -> bool { (p.flags & FLAG_CLOSED) != 0 }
@@ -283,7 +288,7 @@ pub fn Peer.advance(mut p: Peer, now: u64) -> i32 {
 
 @inline(always)
 priv fn advance_tick(mut p: Peer, now: u64) -> i32 {
-    p.rtt_counted = false
+    p.peaks.counted = false
     p.tx_cursor = std.u16.MAX
     if has_path(p) || now - p.now >= 5000 || now >= p.rx_expiry || now >= p.tx_expiry {
         return advance_extended(mut p, now)
@@ -362,18 +367,42 @@ pub fn Peer.try_raw(mut p: Peer, flow: u8, data: [u8], mut dst: [u8]) -> i32 {
         has_refresh(p) || p.burst >= p.burst_limit() || p.packet == std.u64.MAX ||
         p.serial == std.u64.MAX || data.len() > p.maximum() || dst.len() < 10 + data.len() { return 0 }
     let n = write_compact(mut dst, p.session, 0, flow, data)
+    record_raw(mut p, data.len(), n)
+}
+
+// The caller has already admitted one unreliable datagram against its own
+// budget. Refuse negotiated pacing and queued work rather than overtaking it.
+pub fn Peer.host_raw(mut p: Peer, flow: u8, data: [u8], mut dst: [u8]) -> i32 {
+    if p.closed() { return CLOSED }
+    if flow >= 8 { return BAD }
+    if p.scheduled() || p.probing() || has_path(p) { return INCOMPATIBLE }
+    if p.tx_count != 0 || !p.acks.is_empty() || has_refresh(p) { return BLOCK }
+    if data.len() > p.maximum() { return LARGE }
+    if p.packet == std.u64.MAX || p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
+    let compact = (p.features & COMPACT_RAW) != 0
+    let size = if compact { 10u64 } else { header_size(RAW, wide(p.packet + 1, 0)) }
+    if dst.len() < size + data.len() { return SHORT }
+    let n = if compact { write_compact(mut dst, p.session, 0, flow, data) }
+        else { encode(mut dst, p.session, p.packet + 1, Message { mode: RAW, flow }, data) }
+    record_raw(mut p, data.len(), n)
+}
+
+@inline(always)
+priv fn record_raw(mut p: Peer, bytes: u64, n: i32) -> i32 {
     p.serial += 1
     p.packet += 1
-    p.burst += 1
+    // Keep normal sends debited even when the host sets the RAW cadence.
+    if p.burst < p.burst_limit() { charge_wire(mut p, 1) }
+    else if p.until_ack != 0 { normal_rate(mut p) }
     p.queue_samples += 1
-    p.admitted_bytes += data.len()
+    p.admitted_bytes += bytes
     p.tx_bytes += n.to_u64()
     p.sent_count += 1
     n
 }
 
 pub fn Peer.send(mut p: Peer, m: Message, data: [u8]) -> i32 {
-    p.direct = false
+    p.flags &= (255 ^ FLAG_DIRECT)
     if p.closed() { return CLOSED }
     if !m.valid() || (m.mode == SEQUENCED && m.seq == 0) || (m.mode == RAW && m.seq != 0) { return BAD }
     if p.probing() {
@@ -502,18 +531,19 @@ priv struct Peaks {
     prior: u16 = 0
     recent: u16 = 0
     ticks: u8 = 0
+    counted: bool = false
 }
 
 @inline(never)
-priv fn update_rtt(mut average: u16, mut deviation: u16, mut timeout: u16, mut stable: u8, mut counted: bool, mut peaks: Peaks, elapsed: u64) {
+priv fn update_rtt(mut average: u16, mut deviation: u16, mut timeout: u16, mut stable: u8, mut peaks: Peaks, elapsed: u64) {
     // Once the integer EWMA has converged, another identical sample
     // cannot change the estimate. Drift invalidates the old peak history.
     let srtt = average.to_u64()
     let variation = deviation.to_u64()
-    if elapsed == srtt && srtt > 0 && variation <= 2 && stable == 64 { counted = true; return }
+    if elapsed == srtt && srtt > 0 && variation <= 2 && stable == 64 { peaks.counted = true; return }
     let sample = std.num.clamp(elapsed, 1, 10000)
-    if stable >= 32 && sample != srtt { peaks = Peaks {} }
-    if !counted {
+    if stable >= 32 && sample != srtt { peaks = Peaks { counted: peaks.counted } }
+    if !peaks.counted {
         if peaks.ticks == 64 {
             peaks.prior = peaks.recent
             peaks.recent = 0
@@ -524,8 +554,8 @@ priv fn update_rtt(mut average: u16, mut deviation: u16, mut timeout: u16, mut s
     peaks.recent = std.num.max(peaks.recent.to_u64(), sample).to_u16()
     if sample != srtt || elapsed == 0 {
         stable = 0
-    } else if !counted && stable < 64 { stable += 1 }
-    counted = true
+    } else if !peaks.counted && stable < 64 { stable += 1 }
+    peaks.counted = true
     if srtt == 0 {
         srtt = sample
         variation = sample / 2
@@ -551,16 +581,17 @@ priv fn release_direct(mut p: Peer) {
     p.confirmed += p.tx_count.to_u64()
     p.tx_count = 0
     p.tx_free = 0
-    p.direct = false
+    p.flags &= (255 ^ FLAG_DIRECT)
     p.tx_cursor = std.u16.MAX
     let sample = p.now - p.tx[0].born
+    if (p.flags & FLAG_ADAPTIVE) != 0 { feedback(mut p, sample) }
     if sample == p.srtt.to_u64() && sample > 0 && p.variation <= 2 && p.stable_rtt == 64 {
-        p.rtt_counted = true
+        p.peaks.counted = true
         return
     }
-    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, sample)
+    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.peaks, sample)
     for _ in 0..extra {
-        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, sample)
+        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.peaks, sample)
     }
 }
 
@@ -568,14 +599,14 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     if last < first || last > p.packet { return BAD }
     if p.tx_count == 0 { return 1 }
     p.tx_cursor = std.u16.MAX
-    if p.direct {
+    if p.direct() {
         let sent = p.tx[0].history[0]
         let end = p.tx[p.tx_count.to_u64() - 1].history[0]
         if first <= sent && end <= last {
             release_direct(mut p)
             return 1
         }
-        p.direct = false
+        p.flags &= (255 ^ FLAG_DIRECT)
     }
     if p.tx_count == 1 && p.tx[0].live && p.tx[0].tries == 1 && p.tx[0].stride == 0 &&
         p.tx[0].id == 0 && p.tx[0].history[0] >= first && p.tx[0].history[0] <= last {
@@ -583,10 +614,15 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
         p.tx_count = 0
         p.tx_free = 0
         p.confirmed += 1
-        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, p.now - p.tx[0].born - p.tx[0].queued_ms.to_u64())
+        if (p.flags & FLAG_ADAPTIVE) != 0 {
+            feedback(mut p, p.now - p.tx[0].born - p.tx[0].queued_ms.to_u64())
+        }
+        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.peaks, p.now - p.tx[0].born - p.tx[0].queued_ms.to_u64())
         return 1
     }
     let sampled: u64 = 0
+    let slow: u64 = 0
+    let impaired = false
     let index: u64 = 0
     let scheduled = p.scheduled()
     for s in mut p.tx {
@@ -611,6 +647,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                     if s.id != 0 { p.extensions[0].outcomes.push(receipt_for(s, 0)) }
                     p.confirmed += 1
                 }
+                if s.tries > 1 { impaired = true }
                 // Distinct transmission numbers make a late ACK for the original unambiguous
                 if i + 1 < s.tries.to_u64() {
                     p.spurious += 1
@@ -618,13 +655,15 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 }
                 if i == 0 && sampled != number {
                     sampled = number
-                    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, p.now - s.born - s.queued_ms.to_u64())
+                    slow = std.num.max(slow, p.now - s.born - s.queued_ms.to_u64())
+                    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.peaks, p.now - s.born - s.queued_ms.to_u64())
                 }
                 break
             }
         }
         let highest = s.history[0] + s.ack_offset.to_u64()
         if s.live && last > highest && first > attempt(s, s.tries.to_u64() - 1) {
+            impaired = true
             s.skips += std.num.min(3 - s.skips.to_u64(), last - std.num.max(first - 1, highest)).to_u8()
             s.ack_offset = (last - s.history[0]).to_u32()
             // Fresh progress on a later packet bounds the wait on a
@@ -654,6 +693,10 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 s.delay_ms = std.num.min(s.delay_ms.to_u64(), std.num.max(elapsed, target)).to_u16()
             } else if s.skips >= 3 { s.delay_ms = elapsed.to_u16() }
         }
+    }
+    if (p.flags & FLAG_ADAPTIVE) != 0 {
+        if impaired { normal_rate(mut p) }
+        else if sampled != 0 { feedback(mut p, slow) }
     }
     1
 }
@@ -1103,7 +1146,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         let .Some(a) = p.acks.try_remove(0) else { return BAD }
         let n = write_prefix(mut dst, p.session, a.first, Message {})
         dst[n - 1] = (a.last - a.first).to_u8()
-        p.burst += 1
+        charge_wire(mut p, 1)
         return n.to_i32()
     }
     if size == 0 { return 0 }
@@ -1123,17 +1166,20 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         if !paced(mut p, cost, false, p.tx[chosen].tries > 0) { return 0 }
         p.path[0].units = count
     }
-    p.direct = false
+    p.flags &= (255 ^ FLAG_DIRECT)
     if p.tx_cursor != std.u16.MAX { p.tx_cursor += count.to_u16() }
     p.packet += 1
-    p.burst += 1
+    charge_wire(mut p, 1)
     if p.scheduled() {
         let f = p.tx[chosen].msg.flow.to_u64()
         mark_served(mut p, f)
     }
     for i in chosen..chosen + count {
         let tries = p.tx[i].tries.to_u64()
-        if tries > 0 { p.resent += 1 }
+        if tries > 0 {
+            p.resent += 1
+            if (p.flags & FLAG_ADAPTIVE) != 0 { normal_rate(mut p) }
+        }
         if tries < 2 {
             p.tx[i].history[tries] = p.packet
         } else {
@@ -1199,14 +1245,14 @@ priv fn next_work(p: Peer) -> u64 {
         if p.tx_count == 0 { return std.num.max(p.now, p.rx_expiry) }
         // Every member in a fresh run was born at the same time and
         // has the same first deadline, always before reliable expiry.
-        if p.direct { return std.num.max(p.now, std.num.min(due_at(p.tx[0]), p.rx_expiry)) }
+        if p.direct() { return std.num.max(p.now, std.num.min(due_at(p.tx[0]), p.rx_expiry)) }
         if p.tx_cursor.to_u64() < p.tx.len() && p.tx[p.tx_cursor.to_u64()].live { return p.now }
     }
     let due = std.u64.MAX
     let deadline = p.rx_expiry
     if p.probing() { due = p.path[0].search.due }
     if !p.acks.is_empty() || (!p.probing() && has_refresh(p)) { due = p.now }
-    if p.direct || (p.tx_count == 1 && p.tx[0].live) {
+    if p.direct() || (p.tx_count == 1 && p.tx[0].live) {
         due = std.num.min(due, due_at(p.tx[0]))
         deadline = std.num.min(deadline, p.tx[0].born + lifetime(p, p.tx[0].msg))
     } else if p.tx_count != 0 {
@@ -1307,6 +1353,7 @@ pub fn Peer.stat(p: Peer, index: u32) -> u64 {
         53 => p.tx_count.to_u64(),
         54 => first_delay(p),
         55 => p.offer_at_ns(),
+        56 => 64000u64 << rate_shift(p),
         _ => std.u64.MAX,
     }
 }

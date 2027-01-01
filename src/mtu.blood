@@ -87,7 +87,7 @@ priv fn probe_send(mut p: Peer, mut dst: [u8]) -> i32 {
     p.path[0].search.attempts += 1
     p.path[0].search.outstanding = p.packet
     p.path[0].search.due = p.now + std.num.clamp(2 * p.path[0].rtt, 250, 2000)
-    p.burst += 1
+    charge_wire(mut p, 1)
     n.to_i32()
 }
 

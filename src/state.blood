@@ -150,7 +150,7 @@ priv fn poll_request(mut p: Peer, mut dst: [u8]) -> i32 {
     if dst.len() < header_size(DELTA, wide(p.packet + 1, p.extensions[0].refreshes[0].seq)) { return SHORT }
     let .Some(m) = p.extensions[0].refreshes.try_remove(0) else { return BAD }
     p.packet += 1
-    p.burst += 1
+    charge_wire(mut p, 1)
     encode(mut dst, p.session, p.packet, m, b"")
 }
 

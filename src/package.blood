@@ -1,10 +1,11 @@
 Package {
     name: "fibrin"
-    version: "0.3.26"
+    version: "0.3.28"
     toolchain: "0.0.28"
     // C ABI 3. Only the functions exported by abi.blood are declared here.
     ffi: Ffi {
         symbols: [
+            "fibrin_adaptive",
             "fibrin_advance_ns",
             "fibrin_budget",
             "fibrin_ceiling",
@@ -12,6 +13,7 @@ Package {
             "fibrin_configure",
             "fibrin_echo",
             "fibrin_finish",
+            "fibrin_host_raw",
             "fibrin_input",
             "fibrin_negotiate",
             "fibrin_next",
