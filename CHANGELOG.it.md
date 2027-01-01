@@ -4,6 +4,10 @@
 
 Il [manifest](src/package.blood) identifica la versione della libreria. Le note di integrazione spiegano come le applicazioni possono usare il nucleo esistente. Programmi host e SDK completi hanno una distribuzione separata. La cronologia parte dalla [base pubblica 0.3.6](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.21 · Integrazione con il nucleo 0.3.20
+
+- Limita l’attesa in ricezione alla prossima scadenza di servizio e torna al polling dopo un periodo inattivo.
+
 ## 0.3.20
 
 - Il timer facoltativo di Blood tiene conto dei ritardi al risveglio per regolare le pause brevi prima di nuovi invii.

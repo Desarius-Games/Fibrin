@@ -4,6 +4,10 @@
 
 The [manifest](src/package.blood) identifies the library version. Host integration notes describe how applications can use the existing core. Host programs and full SDKs are distributed separately. The history starts from the [0.3.6 public baseline](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.21 · Host integration with core 0.3.20
+
+- Bound the receive wait by the next service deadline and return to polling after an idle period.
+
 ## 0.3.20
 
 - The optional Blood timer uses observed wakeup delays to adjust short waits before sending new data.
