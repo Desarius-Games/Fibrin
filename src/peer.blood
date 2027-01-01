@@ -32,6 +32,22 @@ priv struct Lane {
     floor: u64 = 0
 }
 
+// Keep additional ordered streams together in one small allocation.
+// Unordered history and the optional priority scheduler have independent
+// storage. Neither is needed for ordinary ordered delivery.
+@derive(Copy)
+priv struct OrderedState {
+    ordered: u64 = 0
+    delivered: u64 = 0
+}
+
+@derive(Copy)
+priv struct ExtraState {
+    unordered: u64 = 0
+    floor: u64 = 0
+    served: u64 = 0
+}
+
 // Only unordered gaps need a bitmap. In-order delivery advances the floor directly.
 @derive(Copy)
 priv struct Window {
@@ -83,7 +99,8 @@ pub struct Peer {
     ttl: [u8; 8] = [250; 8]
     joining: [bool; 8] = [false; 8]
     primary: Lane = Lane {}
-    others: Vec<Lane> = []
+    others: Vec<OrderedState> = []
+    extra: Vec<ExtraState> = []
     windows: Vec<Window> = []
     transfers: Vec<Transfer> = []
     tx: Vec<Slot> = []
@@ -126,17 +143,29 @@ pub struct Peer {
 // on trim. All callers validate the three-bit flow before writing.
 priv fn lane_state(p: Peer, f: u64) -> Lane {
     if f == 0 { return p.primary }
-    if f > p.others.len() { return Lane {} }
-    p.others[f - 1]
+    let state = Lane {}
+    if f <= p.others.len() {
+        state.ordered = p.others[f - 1].ordered
+        state.delivered = p.others[f - 1].delivered
+    }
+    if f <= p.extra.len() {
+        state.unordered = p.extra[f - 1].unordered
+        state.floor = p.extra[f - 1].floor
+        state.served = p.extra[f - 1].served
+    }
+    state
 }
 
 priv fn store_lane(mut p: Peer, f: u64, state: Lane) {
     if f == 0 { p.primary = state; return }
-    if f > p.others.len() {
-        p.others.reserve(f - p.others.len())
-        while p.others.len() < f { p.others.push(Lane {}) }
+    if state.ordered != 0 || state.delivered != 0 {
+        if p.others.is_empty() { p.others = Vec.filled(7, OrderedState {}) }
+        p.others[f - 1] = OrderedState { ordered: state.ordered, delivered: state.delivered }
     }
-    p.others[f - 1] = state
+    if state.unordered != 0 || state.floor != 0 || state.served != 0 {
+        if p.extra.is_empty() { p.extra = Vec.filled(7, ExtraState {}) }
+        p.extra[f - 1] = ExtraState { unordered: state.unordered, floor: state.floor, served: state.served }
+    }
 }
 
 priv fn delivered_through(mut p: Peer, f: u64, seq: u64) {
@@ -1039,7 +1068,7 @@ priv fn Peer.reserved(p: Peer) -> u64 {
         (p.keys_in.cap() + p.keys_out.cap()) * std.mem.size_of<StateHead>() +
         p.refreshes.cap() * std.mem.size_of<Message>() +
         p.acks.cap() * std.mem.size_of<Ack>() + p.outcomes.cap() * std.mem.size_of<Receipt>()
-    n += p.others.cap() * std.mem.size_of<Lane>()
+    n += p.others.cap() * std.mem.size_of<OrderedState>() + p.extra.cap() * std.mem.size_of<ExtraState>()
     n += p.windows.cap() * std.mem.size_of<Window>() + p.transfers.cap() * std.mem.size_of<Transfer>()
     if has_path(p) {
         n += p.path.cap() * std.mem.size_of<Path>() + p.path[0].history.cap() * std.mem.size_of<Flight>()

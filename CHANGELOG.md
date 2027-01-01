@@ -7,6 +7,7 @@ The [manifest](src/package.blood) identifies the library version. Host integrati
 ## 0.3.10
 
 - Secondary flows allocate storage on demand. A single acknowledgment can cover a contiguous ordered run.
+- Bound the storage retained for secondary flows while processing grouped acknowledgments.
 
 ## 0.3.9
 

@@ -7,6 +7,7 @@ Il [manifest](src/package.blood) identifica la versione della libreria. Le note 
 ## 0.3.10
 
 - I flussi secondari allocano memoria quando serve. Una sola conferma può coprire una sequenza ordinata contigua.
+- Limitata la memoria trattenuta dai flussi secondari durante la gestione delle conferme raggruppate.
 
 ## 0.3.9
 
