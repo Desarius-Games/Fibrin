@@ -28,8 +28,8 @@ priv fn first_delay(p: Peer) -> u64 {
     p.rto
 }
 
-// Only the final isolated datagram on a measured path gets extra repair opportunities
-// It still consumes the same congestion window and pacing budget as all other retries
+// Baseline backoff includes extra opportunities for the last isolated packet.
+// All attempts consume the same congestion window and pacing budget.
 priv fn retry_delay(p: Peer, tries: u64) -> u64 {
     if tries == 0 { return first_delay(p) }
     if p.srtt == 0 { return std.num.min(2000, p.rto << std.num.min(tries, 4)) }
@@ -46,6 +46,20 @@ priv fn retry_delay(p: Peer, tries: u64) -> u64 {
     let interval = std.num.max(150, p.rto + p.rto / 2)
     let backoff = std.num.min(4, std.num.max(tries, 10) - 10)
     std.num.min(2000, interval << backoff)
+}
+
+// A later packet was acknowledged during this attempt. On a variable
+// path another exponential wait for the ordered head can fill the receive
+// window and silence that feedback. Limit the wait only after the third
+// and fourth transmissions. Without new progress keep regular backoff.
+priv fn slot_delay(p: Peer, index: u64, tries: u64) -> u64 {
+    let delay = retry_delay(p, tries)
+    if tries >= 2 && tries <= 3 && p.tx[index].skips != 0 &&
+        p.tx[index].msg.mode == ORDERED && p.tx[index].stride == 0 &&
+        p.peaks.prior != 0 && p.stable_rtt < 32 && !has_path(p) && !p.scheduled {
+        return std.num.min(delay, std.num.max(p.rto, first_delay(p)))
+    }
+    delay
 }
 
 // When the application is already sending after processing its input,

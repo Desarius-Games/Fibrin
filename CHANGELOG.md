@@ -7,6 +7,7 @@ The [manifest](src/package.blood) identifies the library version. Host integrati
 ## 0.3.13
 
 - The retry timer takes recent round trip peaks into account. Reliable messages use smaller queue entries.
+- Only shorten repeated waits while later datagrams still receive acknowledgments.
 
 ## 0.3.12
 

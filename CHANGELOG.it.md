@@ -7,6 +7,7 @@ Il [manifest](src/package.blood) identifica la versione della libreria. Le note 
 ## 0.3.13
 
 - Il timer di ritrasmissione tiene conto dei picchi recenti del tempo di andata e ritorno. I messaggi affidabili occupano meno spazio nella coda.
+- Le attese successive vengono accorciate solo se continuano ad arrivare conferme per datagrammi più recenti.
 
 ## 0.3.12
 

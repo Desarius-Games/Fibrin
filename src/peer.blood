@@ -1017,9 +1017,10 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         }
         p.tx[i].tries += 1
         if p.tx[i].stride != 0 { p.extensions[0].transfers[p.tx[i].msg.flow.to_u64()].attempts += 1 }
+        let delay = slot_delay(p, i, tries)
         p.tx[i].skips = 0
         p.tx[i].highest = p.packet
-        p.tx[i].due = p.now + retry_delay(p, tries)
+        p.tx[i].due = p.now + delay
         if p.tx[i].msg.mode > UNORDERED {
             p.tx[i].live = false
             p.tx_count -= 1
