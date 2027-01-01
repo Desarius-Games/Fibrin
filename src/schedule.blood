@@ -24,6 +24,26 @@ pub fn Peer.offer_wait_ns(p: Peer, elapsed_ns: u64) -> u64 {
     std.num.min(target - elapsed_ns, 2 * SLOT_NS)
 }
 
+// One optional timer per host loop. Only completed single-purpose sleeps
+// contribute samples. Socket work and mandatory deadlines never use it.
+pub struct OfferTimer {
+    late_ns: u64 = 0
+}
+
+pub fn OfferTimer.delay_ns(t: OfferTimer, hint: u64) -> u64 {
+    if hint > 2 * SLOT_NS { return 0 }
+    if t.late_ns < SLOT_NS { return hint }
+    // A coarse host timer already overshoots by at least one slot.
+    // Skip sub-half-slot waits and ask for one microsecond otherwise.
+    if hint >= SLOT_NS / 2 { 1000 } else { 0 }
+}
+
+pub fn OfferTimer.observe(mut t: OfferTimer, requested: u64, elapsed: u64) {
+    if requested == 0 || requested > 2 * SLOT_NS { return }
+    let excess = std.num.min(4 * SLOT_NS, elapsed - std.num.min(elapsed, requested))
+    t.late_ns = (3 * std.num.min(t.late_ns, 4 * SLOT_NS) + excess + 2) / 4
+}
+
 // Keep the default FIFO path until the host explicitly assigns lane policies
 pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
     if p.closed { return CLOSED }
