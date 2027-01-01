@@ -7,7 +7,9 @@ priv struct Slot {
     live: bool = false
     tries: u8 = 0
     skips: u8 = 0
-    missing: u8 = 0
+    // RX holds the number of missing parts. TX uses the byte to
+    // remember one first-timeout adjustment until the slot is reused.
+    parts_or_guard: u8 = 0
     stride: u16 = 0
     queued_ms: u16 = 0
     msg: Message = Message {}
@@ -348,7 +350,7 @@ priv fn put(mut slots: Vec<Slot>, index: u64, m: Message, data: [u8], stamp: u64
     }
     slots[index].live = true
     slots[index].stride = 0
-    slots[index].missing = 0
+    slots[index].parts_or_guard = 0
     slots[index].msg = m
     slots[index].ticket = stamp
     slots[index].id = 0
@@ -623,6 +625,8 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     let sampled: u64 = 0
     let slow: u64 = 0
     let impaired = false
+    let late: u64 = 0
+    let late_flow: u8 = 0
     let index: u64 = 0
     let scheduled = p.scheduled()
     for s in mut p.tx {
@@ -650,6 +654,10 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 if s.tries > 1 { impaired = true }
                 // Distinct transmission numbers make a late ACK for the original unambiguous
                 if i + 1 < s.tries.to_u64() {
+                    if i == 0 && s.msg.mode == ORDERED && s.stride == 0 {
+                        let observed = p.now - s.born - s.queued_ms.to_u64()
+                        if observed > late { late = observed; late_flow = s.msg.flow }
+                    }
                     p.spurious += 1
                     p.stable_rtt = 0
                 }
@@ -694,6 +702,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
             } else if s.skips >= 3 { s.delay_ms = elapsed.to_u16() }
         }
     }
+    if late != 0 { late_original(mut p, late, late_flow) }
     if (p.flags & FLAG_ADAPTIVE) != 0 {
         if impaired { normal_rate(mut p) }
         else if sampled != 0 { feedback(mut p, slow) }
@@ -984,7 +993,7 @@ priv fn release_event(mut p: Peer, chosen: u64) {
 }
 
 priv fn ready_event(p: Peer, i: u64) -> bool {
-    if p.rx[i].missing != 0 { return false }
+    if p.rx[i].parts_or_guard != 0 { return false }
     let m = p.rx[i].msg
     m.mode != ORDERED || m.seq - 1 == lane_state(p, m.flow.to_u64()).delivered
 }

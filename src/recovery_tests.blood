@@ -35,6 +35,88 @@ test "a final isolated datagram survives consecutive data and ACK bursts on a me
     assert a.receipt() is .None && !a.closed() && !b.closed()
 }
 
+test "adaptive repair waits for a complete window and keeps the larger margin on noise" {
+    let a = Peer.open(831)
+    a.srtt = 60
+    a.variation = 4
+    a.rto = 76
+    a.peaks = Peaks { prior: 68, recent: 64, ticks: 20 }
+    assert first_delay(a) == 74
+    assert a.adaptive() == 1
+    assert first_delay(a) == 71 && a.stat(54) == 71 && retry_delay(a, 1) == 71
+    a.peaks.prior = 0
+    assert first_delay(a) == 76
+    a.peaks.prior = 68
+    a.variation = 6
+    assert first_delay(a) == 74
+    a.variation = 4
+    a.peaks.recent = 82
+    assert first_delay(a) == 89
+    a.peaks.recent = 67
+    assert a.configure(0, NORMAL, 250) == 1 && first_delay(a) == 76
+}
+
+test "a late original adjusts later first attempts once on its own ordered flow" {
+    let a = Peer.open(832)
+    let w: [u8; 100] = [0; 100]
+    assert a.adaptive() == 1
+    a.srtt = 60
+    a.rto = 75
+    assert a.send(Message { mode: ORDERED }, b"a") == 1 && a.poll(mut w) == 23
+    assert a.advance(40) == 1
+    assert a.send(Message { mode: ORDERED }, b"b") == 1 && a.poll(mut w) == 23
+    assert a.advance(50) == 1
+    assert a.send(Message { mode: ORDERED, flow: 1 }, b"x") == 1 && a.poll(mut w) == 23
+    assert a.advance(75) == 1 && a.poll(mut w) == 23 && a.resent == 1
+    assert a.next() == 115 && a.advance(90) == 1
+    assert confirm(mut a, 1, 1) == 1 && a.spurious == 1
+    assert due_at(a.tx[1]) == 175 && a.tx[1].parts_or_guard == 1
+    assert a.next() == 125 && a.tx[2].parts_or_guard == 0
+    assert confirm(mut a, 1, 1) == 1 && a.spurious == 1 && a.pending() == 2
+    late_original(mut a, 130, 0)
+    assert due_at(a.tx[1]) == 175 && a.next() == 125
+    assert confirm(mut a, 2, 3) == 1 && a.pending() == 0
+    assert a.send(Message { mode: ORDERED }, b"c") == 1 && a.poll(mut w) == 23
+    assert a.send(Message { mode: ORDERED }, b"d") == 1 && a.poll(mut w) == 23
+    assert a.tx[1].parts_or_guard == 0
+}
+
+test "late originals cannot postpone gaps, due work, retries or fixed clocks" {
+    let a = Peer.open(833)
+    let w: [u8; 100] = [0; 100]
+    a.rto = 75
+    assert a.send(Message { mode: ORDERED }, b"x") == 1 && a.poll(mut w) == 23
+    late_original(mut a, 100, 0)
+    assert a.next() == 75
+    let b = Peer.open(834)
+    assert b.adaptive() == 1
+    b.rto = 75
+    assert b.send(Message { mode: ORDERED }, b"x") == 1 && b.poll(mut w) == 23
+    assert b.advance(10) == 1 && b.send(Message { mode: ORDERED }, b"y") == 1 && b.poll(mut w) == 23
+    assert b.advance(20) == 1 && b.send(Message { mode: ORDERED }, b"z") == 1 && b.poll(mut w) == 23
+    assert b.advance(75) == 1
+    late_original(mut b, 151, 0)
+    assert due_at(b.tx[1]) == 85
+    assert confirm(mut b, 3, 3) == 1 && b.tx[1].skips == 1
+    late_original(mut b, 90, 0)
+    assert b.next() == 75 && due_at(b.tx[1]) == 85 && b.poll(mut w) == 23
+    let next = due_at(b.tx[0])
+    late_original(mut b, 140, 0)
+    assert due_at(b.tx[0]) == next && b.tx[0].parts_or_guard == 0
+}
+
+test "repair guard includes queue delay and respects the two second ceiling" {
+    let a = Peer.open(835)
+    let w: [u8; 100] = [0; 100]
+    assert a.adaptive() == 1
+    a.rto = 1100
+    assert a.send(Message { mode: ORDERED }, b"x") == 1
+    assert a.advance(70) == 1 && a.poll(mut w) == 23
+    assert a.next() == 1170
+    late_original(mut a, 1700, 0)
+    assert a.next() == 2070
+}
+
 // SPDX-License-Identifier: MPL-2.0
 // Alternative commercial terms are available from Desarius Games S.R.L.
 // https://desarius.games/licensing/

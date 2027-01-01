@@ -4,6 +4,10 @@
 
 Il [manifest](src/package.blood) identifica la versione della libreria. Le note di integrazione spiegano come le applicazioni possono usare il nucleo esistente. Programmi host e SDK completi hanno una distribuzione separata. La cronologia parte dalla [base pubblica 0.3.6](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.29
+
+- Quando il ritardo varia poco, Fibrin può ritrasmettere prima. Se una conferma tardiva identifica l’originale, può rinviare una sola volta la prima ritrasmissione degli altri messaggi sullo stesso flusso ordinato. I messaggi già scaduti o con indizi di perdita mantengono la precedenza.
+
 ## 0.3.28
 
 - Con conferme recenti il peer adattivo può aumentare la velocità di ricarica del credito. Le applicazioni che riservano banda possono richiedere direttamente un datagramma senza conferma.

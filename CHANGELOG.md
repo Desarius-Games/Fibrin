@@ -4,6 +4,10 @@
 
 The [manifest](src/package.blood) identifies the library version. Host integration notes describe how applications can use the existing core. Host programs and full SDKs are distributed separately. The history starts from the [0.3.6 public baseline](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.29
+
+- When timing varies little, Fibrin can retry earlier. An acknowledgment that identifies a late original can postpone the first retry of another message on the same ordered flow once. Expired deadlines and detected gaps remain eligible for repair.
+
 ## 0.3.28
 
 - Adaptive peers can increase the credit refill rate with fresh acknowledgments. Applications that already reserve bandwidth can request a raw datagram directly.

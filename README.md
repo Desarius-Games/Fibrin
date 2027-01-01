@@ -3,7 +3,7 @@
 [![Built with Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
 
 **A UDP transport library for real-time multiplayer games, written in Blood by [Desarius Games](https://desarius.games/)**<br>
-Blood 0.0.28 · Fibrin 0.3.28 · C ABI 3 · Wire protocol 2
+Blood 0.0.28 · Fibrin 0.3.29 · C ABI 3 · Wire protocol 2
 
 [Italiano](README.it.md) · [Build](#build-on-linux) · [Tests](#run-the-core-tests) · [C ABI](#c-interface) · [Ecosystem](#the-desarius-ecosystem) · [Benchmarks](#benchmarks) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
 
@@ -15,7 +15,9 @@ Your application supplies incoming UDP datagrams and a monotonic clock. Fibrin r
 
 **This repository contains the standalone Fibrin core.** Use it under the [Mozilla Public License 2.0](LICENSE) or obtain a [separate commercial agreement](https://desarius.games/licensing/). Other Desarius products and integrations require their own licenses.
 
-**Core 0.3.28 on `main`** · [Change history](CHANGELOG.md) · 51 offline tests passed on Linux x64. This is a development build. The [0.3.6 release candidate](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) has its own downloads. Build the matching library and header together.
+**Core 0.3.29 on `main`** · [Change history](CHANGELOG.md) · 55 offline tests passed on Linux and Windows x64. This is a development build. The [0.3.6 release candidate](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) has its own downloads. Build the matching library and header together.
+
+With adaptive pacing enabled, Fibrin uses recent round trip peaks to schedule the first retry. If a late acknowledgment shows that the original arrived, Fibrin can defer the first retry of other messages on the same ordered flow once. This keeps the wire format and the original millisecond interface intact. See [the timer logic](src/recovery.blood) and [the offline tests](src/recovery_tests.blood).
 
 ## Choose a delivery mode
 
@@ -45,7 +47,7 @@ mkdir -p build
 )
 ```
 
-This creates `build/libfibrin.so` and its matching `build/fibrin.h`. Keep the header with its matching library.
+This creates `build/libfibrin.so` and its matching `build/fibrin.h`. The same source also builds on Windows x64. Keep the header with its matching library.
 
 <details>
 <summary><strong>Try an ordered message and its acknowledgment in C</strong></summary>
@@ -97,7 +99,7 @@ With Blood 0.0.28 installed, run this from the repository root. The tests use in
 (cd src && BLOOD_CPU=generic blood test --release --offline)
 ```
 
-Expect `passed=51 failed=0 skipped=0 refused=0`. Omit `--release` to run the same suite in the Blood VM.
+Expect `passed=55 failed=0 skipped=0 refused=0`. Omit `--release` to run the same suite in the Blood VM.
 
 | File | Tests | What it checks |
 | --- | ---: | --- |
@@ -106,7 +108,7 @@ Expect `passed=51 failed=0 skipped=0 refused=0`. Omit `--release` to run the sam
 | [compact_tests.blood](src/compact_tests.blood) | 4 | Profile negotiation, compact datagrams and short output buffers |
 | [fragment_tests.blood](src/fragment_tests.blood) | 4 | Missing fragments, reassembly and isolation between flows |
 | [refresh_tests.blood](src/refresh_tests.blood) | 4 | State refresh requests, old versions and pending events |
-| [recovery_tests.blood](src/recovery_tests.blood) | 1 | Recovery of a final message when data and acknowledgments are lost |
+| [recovery_tests.blood](src/recovery_tests.blood) | 5 | Final message loss, adaptive deadlines and late acknowledgments |
 
 ## C interface
 
@@ -115,7 +117,7 @@ The [package manifest](src/package.blood) names the 25 functions exported by [ab
 - Use the header generated with the library. Check that `fibrin_version()` returns `3` before opening a peer.
 - Keep the handle on the thread that opened it. Once `fibrin_close` succeeds, discard the handle.
 - Keep all buffers valid for the call. Give each writable buffer exclusive access to its memory. It must not overlap any other argument.
-- Use `fibrin_step` to process multiple records. Pass nondecreasing milliseconds and service `fibrin_next` even when the network is quiet.
+- Use `fibrin_step` to process multiple records in one call. Step and the batch functions drive the same transport. Pass nondecreasing milliseconds and service `fibrin_next` even when the network is quiet.
 
 ### Optional nanosecond clock
 
@@ -240,6 +242,7 @@ One host and 63 simulated guests used IPv4 UDP loopback. Each guest sent 15 inpu
 
 ## What we plan to improve
 
+- Measure losses in the first few bursts separately from losses after the peer has learned the round trip time. Track recovery latency and unnecessary retransmissions together.
 - Reduce the cost of the first command in a burst without delaying it to wait for other messages.
 - Repeat the room comparison across physical machines with jitter, loss and reordering. Track long sessions and reconnects.
 - Publish comparable workloads and per-run data alongside future changes so developers can check regressions on their own workloads.

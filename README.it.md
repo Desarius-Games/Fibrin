@@ -3,7 +3,7 @@
 [![Sviluppato con Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
 
 **Libreria di trasporto UDP per giochi multiplayer in tempo reale, scritta in Blood da [Desarius Games](https://desarius.games/)**<br>
-Blood 0.0.28 · Fibrin 0.3.28 · ABI C 3 · Protocollo 2
+Blood 0.0.28 · Fibrin 0.3.29 · ABI C 3 · Protocollo 2
 
 [English](README.md) · [Compilazione](#compilare-su-linux) · [Test](#eseguire-i-test-del-nucleo) · [ABI C](#interfaccia-c) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
 
@@ -15,7 +15,9 @@ L’applicazione fornisce i datagrammi UDP in ingresso e un orologio monotono. F
 
 **Questo repository contiene il nucleo autonomo di Fibrin.** Puoi usarlo secondo la [Mozilla Public License 2.0](LICENSE) oppure richiedere un [accordo commerciale separato](https://desarius.games/licensing/). Gli altri prodotti e le integrazioni Desarius richiedono licenze proprie.
 
-**Nucleo 0.3.28 su `main`** · [Cronologia](CHANGELOG.it.md) · Superati 51 test offline su Linux x64. Questa è una versione di sviluppo. La [candidata 0.3.6](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) ha pacchetti propri. Compila insieme la libreria e il suo header.
+**Nucleo 0.3.29 su `main`** · [Cronologia](CHANGELOG.it.md) · Superati 55 test offline su Linux e Windows x64. Questa è una versione di sviluppo. La [candidata 0.3.6](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) ha pacchetti propri. Compila insieme la libreria e il suo header.
+
+In modalità adattiva Fibrin usa i picchi recenti del tempo di andata e ritorno per calcolare quando ritrasmettere un messaggio. Se una conferma tardiva indica che l’originale era arrivato, Fibrin può rinviare una sola volta la prima ritrasmissione di altri messaggi sullo stesso flusso ordinato. Il formato dei pacchetti e l’interfaccia in millisecondi restano invariati. Vedi [la gestione dei timer](src/recovery.blood) e [i test offline](src/recovery_tests.blood).
 
 ## Scegliere la modalità di consegna
 
@@ -45,7 +47,7 @@ mkdir -p build
 )
 ```
 
-Otterrai `build/libfibrin.so` e il corrispondente `build/fibrin.h`. Usa l’header generato insieme alla relativa libreria.
+Otterrai `build/libfibrin.so` e il corrispondente `build/fibrin.h`. Gli stessi sorgenti si compilano anche per Windows x64. Usa l’header generato insieme alla relativa libreria.
 
 <details>
 <summary><strong>Prova in C con un messaggio ordinato e la sua conferma</strong></summary>
@@ -97,7 +99,7 @@ Con Blood 0.0.28 installato, esegui il comando dalla radice del repository. I te
 (cd src && BLOOD_CPU=generic blood test --release --offline)
 ```
 
-Il risultato atteso è `passed=51 failed=0 skipped=0 refused=0`. Togli `--release` per eseguire gli stessi test nella macchina virtuale di Blood.
+Il risultato atteso è `passed=55 failed=0 skipped=0 refused=0`. Togli `--release` per eseguire gli stessi test nella macchina virtuale di Blood.
 
 | File | Test | Cosa verifica |
 | --- | ---: | --- |
@@ -106,7 +108,7 @@ Il risultato atteso è `passed=51 failed=0 skipped=0 refused=0`. Togli `--releas
 | [compact_tests.blood](src/compact_tests.blood) | 4 | Negoziazione dei profili, datagrammi compatti e buffer di uscita insufficienti |
 | [fragment_tests.blood](src/fragment_tests.blood) | 4 | Frammenti mancanti, ricomposizione e indipendenza dei flussi |
 | [refresh_tests.blood](src/refresh_tests.blood) | 4 | Richieste di aggiornamento dello stato, versioni superate ed eventi in attesa |
-| [recovery_tests.blood](src/recovery_tests.blood) | 1 | Recupero dell’ultimo messaggio dopo perdite di dati e conferme |
+| [recovery_tests.blood](src/recovery_tests.blood) | 5 | Perdita dell’ultimo messaggio, scadenze adattive e conferme tardive |
 
 ## Interfaccia C
 
@@ -115,7 +117,7 @@ Il [manifest del pacchetto](src/package.blood) elenca le 25 funzioni esportate d
 - Usa l’header generato con la libreria. Prima di aprire un peer verifica che `fibrin_version()` restituisca `3`.
 - Usa ogni handle sul thread che lo ha aperto. Dopo il successo di `fibrin_close` smetti di utilizzarlo.
 - Mantieni validi tutti i buffer per la durata della chiamata. Ogni buffer scrivibile richiede accesso esclusivo alla propria memoria e non deve sovrapporsi agli altri argomenti.
-- Usa `fibrin_step` per elaborare più record. Passa tempi in millisecondi che non tornano indietro e rispetta la scadenza di `fibrin_next` anche quando non arrivano pacchetti.
+- Usa `fibrin_step` per elaborare più record in una chiamata. Step e le funzioni batch usano lo stesso trasporto. Passa tempi in millisecondi che non tornano indietro e rispetta la scadenza di `fibrin_next` anche quando non arrivano pacchetti.
 
 ### Orologio facoltativo in nanosecondi
 
@@ -240,6 +242,7 @@ Un host e 63 ospiti simulati su UDP IPv4 locale. Ogni ospite inviava 15 input da
 
 ## Prossimi passi
 
+- Misurare separatamente le perdite nelle prime raffiche e quelle dopo la stima del tempo di andata e ritorno. Controllare insieme la latenza di recupero e le ritrasmissioni superflue.
 - Ridurre il costo del primo comando di una sequenza senza ritardarlo in attesa di altri messaggi.
 - Ripetere il confronto fra macchine fisiche con ritardi variabili, perdite e riordino dei pacchetti. Misurare sessioni lunghe e riconnessioni.
 - Pubblicare carichi confrontabili e dati per singola prova a ogni modifica significativa, così gli sviluppatori potranno verificare eventuali regressioni nei propri giochi.

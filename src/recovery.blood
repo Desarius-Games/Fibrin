@@ -12,20 +12,44 @@ priv fn isolated_send(p: Peer) -> bool {
     count == 1
 }
 
-// Keep the uniform-path rule. On variable unpaced paths use a recent
-// high-water mark with a margin of about 9%, at least four milliseconds.
-// Until a full window is available retain the normal EWMA timeout.
+// Retain the EWMA while learning and the existing uniform-path rule.
+// After one full window, adaptive peers can use a smaller safety
+// margin only when both peak and current variation are close to the
+// smoothed RTT. Larger jitter keeps the conservative 1/11 margin.
 priv fn first_delay(p: Peer) -> u64 {
     if p.stable_rtt >= 32 && p.variation.to_u64() <= 2 && p.srtt.to_u64() >= 50 && p.srtt.to_u64() < p.rto.to_u64() {
         return p.srtt.to_u64() + 2 * p.variation.to_u64() + 1
     }
     if p.peaks.prior != 0 && !p.scheduled() && !has_path(p) && p.srtt.to_u64() >= 40 && p.srtt.to_u64() < p.rto.to_u64() {
         let peak = std.num.max(p.peaks.recent.to_u64(), p.peaks.prior.to_u64())
-        if peak > 2 * p.srtt.to_u64() { return p.rto.to_u64() }
-        let margin = std.num.max(4, peak / 11)
-        return std.num.clamp(std.num.max(peak + margin, p.srtt.to_u64() + 5), 50, 2000)
+        let mean = p.srtt.to_u64()
+        if peak > 2 * mean { return p.rto.to_u64() }
+        let steady = (p.flags & FLAG_ADAPTIVE) != 0 && peak >= mean && peak <= mean + mean / 5 &&
+            p.variation.to_u64() <= std.num.max(4, mean / 12)
+        let margin = if steady { std.num.max(3, peak / 32) } else { std.num.max(4, peak / 11) }
+        return std.num.clamp(std.num.max(peak + margin, mean + 5), 50, 2000)
     }
     p.rto.to_u64()
+}
+
+// A late ACK naming the original proves the retry was unnecessary.
+// Give each unexpired first attempt on that flow at most one extension,
+// bounded by twice its wait and the normal 2 s cap. Preserve gap evidence.
+// Anchor deadlines to their send time, never to the arrival of the ACK.
+priv fn late_original(mut p: Peer, elapsed: u64, flow: u8) {
+    if (p.flags & FLAG_ADAPTIVE) == 0 || p.scheduled() || has_path(p) ||
+        elapsed < 50 || elapsed > 2000 || p.tx_count == 0 { return }
+    let guard = std.num.min(2000, elapsed + elapsed / 2)
+    for s in mut p.tx {
+        if !s.live || s.tries != 1 || s.stride != 0 || s.msg.mode != ORDERED ||
+            s.msg.flow != flow || s.skips != 0 || s.parts_or_guard != 0 || due_at(s) <= p.now { continue }
+        let sent = s.last_ms.to_u64()
+        let prior = s.delay_ms.to_u64() - sent
+        if prior < guard && elapsed <= 2 * prior {
+            s.delay_ms = (sent + std.num.min(prior * 2, guard)).to_u16()
+            s.parts_or_guard = 1
+        }
+    }
 }
 
 // Baseline backoff includes extra opportunities for the last isolated packet.
