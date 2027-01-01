@@ -1262,6 +1262,7 @@ pub fn Peer.stat(p: Peer, index: u32) -> u64 {
         52 => if has_path(p) { p.packet - p.path[0].history.len() } else { 0 },
         53 => p.tx_count.to_u64(),
         54 => first_delay(p),
+        55 => p.offer_at_ns(),
         _ => std.u64.MAX,
     }
 }

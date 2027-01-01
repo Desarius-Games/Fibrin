@@ -5,6 +5,25 @@ pub const INTERACTIVE: u8 = 1
 pub const NORMAL: u8 = 2
 pub const BULK: u8 = 3
 
+// Optional advice for a host about to start a fresh burst. Let four
+// datagrams leave immediately, then keep one datagram of headroom in
+// the 64-per-ms budget. This never changes the mandatory next() timer.
+priv const SLOT_NS: u64 = 1000000 / 64
+pub fn Peer.offer_at_ns(p: Peer) -> u64 {
+    if p.burst < 4 || p.burst >= 64 || p.tx_count != 0 || p.closed ||
+        p.scheduled || has_path(p) || p.probing || p.splits != 0 || has_refresh(p) ||
+        p.now >= std.u64.MAX / 1000000 { return 0 }
+    p.now * 1000000 + (p.burst.to_u64() - 1) * SLOT_NS
+}
+
+// The host samples its clock *before* submitting new work, in the same
+// epoch as advance(). Never stall input, ACKs or retries on this hint.
+pub fn Peer.offer_wait_ns(p: Peer, elapsed_ns: u64) -> u64 {
+    let target = p.offer_at_ns()
+    if elapsed_ns >= target || elapsed_ns / 1000000 != p.now { return 0 }
+    std.num.min(target - elapsed_ns, 2 * SLOT_NS)
+}
+
 // Keep the default FIFO path until the host explicitly assigns lane policies
 pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
     if p.closed { return CLOSED }

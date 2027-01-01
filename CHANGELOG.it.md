@@ -4,6 +4,10 @@
 
 Il [manifest](src/package.blood) identifica la versione della libreria. Le note di integrazione spiegano come le applicazioni possono usare il nucleo esistente. Programmi host e SDK completi hanno una distribuzione separata. La cronologia parte dalla [base pubblica 0.3.6](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.19
+
+- Un’applicazione Blood può distribuire le raffiche nel millisecondo. Le scadenze obbligatorie hanno precedenza.
+
 ## 0.3.18
 
 - Fibrin affina il calcolo della scadenza per i messaggi ordinati mentre altri dati sono in transito.
