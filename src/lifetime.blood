@@ -23,7 +23,7 @@ pub struct Receipt {
 }
 
 priv fn receipt_for(s: Slot, reason: u8) -> Receipt {
-    Receipt { id: s.id, sequence: s.msg.seq, mode: s.msg.mode, flow: s.msg.flow, attempts: s.tries, reason }
+    Receipt { id: s.id, sequence: s.msg.seq, mode: s.msg.mode, flow: s.msg.flow, attempts: s.tries.to_u64(), reason }
 }
 
 priv fn trackable(p: Peer, id: u64) -> i32 {

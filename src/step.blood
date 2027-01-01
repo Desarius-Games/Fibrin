@@ -42,6 +42,7 @@ priv fn drain_batch(mut p: Peer, kind: u8, mut dst: [u8], mut at: u64) -> i32 {
 // The event buffer is normally filled after the wire buffer. An immediate
 // event is safe only when this one input cannot trigger a short wire write.
 // Leave room for an extended ACK and exclude trailers that can wake retries.
+@inline(always)
 priv fn immediate_event(p: Peer, wire: [u8]) -> bool {
     if !p.acks.is_empty() || p.probing || has_path(p) || has_refresh(p) { return false }
     if p.tx_count == 0 { return true }
@@ -60,7 +61,6 @@ priv fn start_ordered(mut p: Peer, index: u64, m: Message, data: [u8], due: u64)
     put(mut p.tx, index, m, data, p.serial + index + 1, p.now)
     p.tx[index].tries = 1
     p.tx[index].initial = p.now
-    p.tx[index].sent = p.now
     p.tx[index].due = due
     p.tx[index].packets[0] = p.packet
     p.tx[index].highest = p.packet
@@ -235,7 +235,7 @@ priv fn immediate_ack(mut p: Peer, first: u64, count: u64, mut wire: [u8]) -> u6
 priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) -> u64 {
     if wire.len() < 27 || p.burst >= 64 || (p.features & GROUPS) == 0 || has_path(p) || p.probing || p.rx_count != 0 ||
         p.controls || !p.acks.is_empty() || has_refresh(p) ||
-        (p.tx_count != 0 && p.next() <= p.now) { return 0 }
+        (p.tx_count != 0 && (if p.direct { p.tx[0].due <= p.now } else { p.next() <= p.now })) { return 0 }
     let flow = (src[5] >> 3) & 7
     let floor = lane_state(p, flow.to_u64()).delivered
     let first: u64 = 0
@@ -291,6 +291,7 @@ priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8], mut wire: [u8]) 
 
 // A clean in-order datagram needs one event and one ACK. Share decode
 // with normal input and preflight all capacities before consuming either.
+@inline(always)
 priv fn single_reliable(mut p: Peer, packet: [u8], mut wire: [u8], mut events: [u8]) -> u64 {
     if p.rx_count != 0 || p.burst >= 64 || p.serial == std.u64.MAX || packet.len() > p.receive_limit ||
         packet.len() < 22 { return 0 }
@@ -309,15 +310,27 @@ priv fn single_reliable(mut p: Peer, packet: [u8], mut wire: [u8], mut events: [
 }
 
 // Exact length-prefixed short ACK for the only outstanding run.
+// 0x4246 is the little-endian FB prefix. The high byte must be zero.
 // The range must cover the entire run, with no credits or trailers.
 // Any other record (including a wide ACK) goes through ordinary ingest.
 @inline(always)
 priv fn matches_run_ack(p: Peer, src: [u8]) -> bool {
     src.len() == 19 && p.direct && std.bytes.load_u16_le(src, 0) == 17 &&
-        src[2] == 'F' && src[3] == 'B' && src[4] == WIRE_VERSION && src[5] == 0 &&
+        std.bytes.load_u32_le(src, 2) == (0x4246 | (WIRE_VERSION.to_u32() << 16)) &&
         std.bytes.load_u64_le(src, 6) == p.session &&
         std.bytes.load_u32_le(src, 14).to_u64() == p.tx[0].packets[0] &&
         src[18].to_u64() == p.tx[p.tx_count.to_u64() - 1].packets[0] - p.tx[0].packets[0]
+}
+
+// A successful immediate send or delivery has no feedback left to
+// flush. Only a fresh ordered run can have an outstanding send timer.
+@inline(always)
+priv fn next_immediate(p: Peer) -> u64 {
+    if p.rx_expiry == std.u64.MAX && p.burst < 64 {
+        if p.tx_count == 0 { return std.u64.MAX }
+        if p.direct { return p.tx[0].due }
+    }
+    p.next()
 }
 
 // Native callers and the ABI share admission, input, feedback and deadlines.
@@ -342,7 +355,15 @@ pub fn Peer.step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wire: 
 @inline(always)
 priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wire: [u8], mut events: [u8], mut result: [u64]) -> i32 {
     let status = p.advance(now)
-    if status > 0 && !incoming.is_empty() {
+    if status < 0 { result[4] = p.next(); return status }
+    if matches_run_ack(p, incoming) {
+        release_direct(mut p)
+        p.rx_bytes += 17
+        p.input_count += 1
+        result[0] = 19
+        if offers.is_empty() && p.rx_count == 0 && p.acks.is_empty() && !has_refresh(p) &&
+            p.rx_expiry == std.u64.MAX { return 1 }
+    } else if !incoming.is_empty() {
         if incoming.len() >= 28 && (incoming[5] & 7) == GROUP && offers.is_empty() &&
             wire.len() >= 27 && events.len() >= 44 {
             result[3] = direct_groups(mut p, incoming, mut events, mut wire)
@@ -350,19 +371,16 @@ priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wi
         if result[3] != 0 {
             result[2] = 2 + std.bytes.load_u16_le(wire, 0).to_u64()
             result[0] = incoming.len()
-        } else if matches_run_ack(p, incoming) {
-            release_direct(mut p)
-            p.rx_bytes += 17
-            p.input_count += 1
-            result[0] = 19
-            if offers.is_empty() && p.rx_count == 0 && p.acks.is_empty() && !has_refresh(p) &&
-                p.rx_expiry == std.u64.MAX { return 1 }
+            result[4] = next_immediate(p)
+            return 1
         } else if offers.is_empty() && events.len() >= 22 && wire.len() >= 27 && incoming.len() >= 12 &&
             std.bytes.load_u16_le(incoming, 0).to_u64() == incoming.len() - 2 && immediate_event(p, incoming[2..]) {
             result[2] = single_reliable(mut p, incoming[2..], mut wire, mut events)
             if result[2] != 0 {
                 result[0] = incoming.len()
                 result[3] = 2 + std.bytes.load_u16_le(events, 0).to_u64()
+                result[4] = next_immediate(p)
+                return 1
             } else {
                 status = p.input_event(incoming[2..], mut events[2..])
                 if status > 0 { result[0] = incoming.len() }
@@ -390,17 +408,21 @@ priv fn service_step(mut p: Peer, now: u64, incoming: [u8], offers: [u8], mut wi
                     std.bytes.store_u16_le_slice(mut wire, 0, n.to_u16())
                     result[1] = offers.len()
                     result[2] = n.to_u64() + 2
+                    if p.rx_count == 0 { result[4] = next_immediate(p); return 1 }
                 }
             }
         }
         if result[1] == 0 && offers.len() >= 40 && offers[0] == ORDERED && wire.len() >= 28 {
             if p.tx_count == 0 {
                 result[2] = send_run(mut p, offers, mut wire)
-                if result[2] != 0 { result[1] = offers.len() }
+                if result[2] != 0 {
+                    result[1] = offers.len()
+                    if p.rx_count == 0 { result[4] = next_immediate(p); return 1 }
+                }
             } else if queue_run(mut p, offers) { result[1] = offers.len() }
         }
         if result[1] == 0 { status = ingest(mut p, offers, false, mut result[1]) }
-        if result[2] == 0 && status > 0 { repair_on_send(mut p) }
+        if result[2] == 0 && status > 0 && !wire.is_empty() { repair_on_send(mut p) }
     }
     if status > 0 && result[2] == 0 && !wire.is_empty() && (p.tx_count != 0 || !p.acks.is_empty() ||
         p.probing || has_refresh(p)) {

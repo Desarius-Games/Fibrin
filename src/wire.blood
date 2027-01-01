@@ -118,6 +118,7 @@ priv fn valid_prefix(wire: [u8], session: u64) -> bool {
 
 // Short reliable data without feedback. Both the immediate event path
 // and regular input use this exact validation before touching any state.
+@inline(always)
 priv fn short_reliable(wire: [u8], session: u64) -> Option<Frame> {
     short_data(wire, session, false)
 }

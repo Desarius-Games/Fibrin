@@ -2,24 +2,24 @@ namespace fibrin
 
 // A slot owns its payload until delivery, acknowledgement or explicit termination
 priv struct Slot {
+    // A transfer has at most 127 fragments, each at most 1160 bytes.
+    // Retry attempts stop at 16. Gap reports saturate at the third skip.
     live: bool = false
-    stride: u64 = 0
-    missing: u64 = 0
-    mask: [u64; 2] = [0; 2]
+    tries: u8 = 0
+    skips: u8 = 0
+    missing: u8 = 0
+    stride: u16 = 0
     msg: Message = Message {}
     data: Vec<u8> = []
     ticket: u64 = 0
-    id: u64 = 0
     born: u64 = 0
     due: u64 = 0
     initial: u64 = 0
-    sent: u64 = 0
-    tries: u64 = 0
-    skips: u64 = 0
     highest: u64 = 0
-    // Most sends complete on the first attempt. Only retain an overflow
-    // history on slots that have actually needed a third transmission.
     packets: [u64; 2] = [0; 2]
+    id: u64 = 0
+    mask: [u64; 2] = [0; 2]
+    // Only the third and subsequent attempts need extra storage.
     retries: Vec<u64> = []
 }
 
@@ -85,6 +85,7 @@ pub struct Peer {
     receive_turn: u8 = 0
     stable_rtt: u8 = 0
     rtt_counted: bool = false
+    peaks: Peaks = Peaks {}
     negotiated: bool = false
     burst: u8 = 0  // At most 64 packets per tick.
     splits: u8 = 0 // At most one outbound transfer per flow.
@@ -204,6 +205,7 @@ priv fn delivered_through(mut p: Peer, f: u64, seq: u64) {
 
 pub fn Peer.open(session: u64) -> Peer { Peer { session, closed: session == 0 } }
 
+@inline(always)
 pub fn Peer.advance(mut p: Peer, now: u64) -> i32 {
     if p.closed { return CLOSED }
     if now < p.now || now > std.u64.MAX - 60000 { return BAD }
@@ -212,7 +214,7 @@ pub fn Peer.advance(mut p: Peer, now: u64) -> i32 {
         p.rtt_counted = false
         p.tx_cursor = std.u16.MAX
         if has_path(p) { advance_path(mut p, now) }
-        if now - p.now >= 5000 { p.stable_rtt = 0; p.trim() }
+        if now - p.now >= 5000 { p.stable_rtt = 0; p.peaks = Peaks {}; p.trim() }
         p.now = now
         if now >= p.rx_expiry || now >= p.tx_expiry { return expire_peer(mut p) }
     }
@@ -412,8 +414,31 @@ priv fn attempt(s: Slot, i: u64) -> u64 {
     if i < 2 { s.packets[i] } else { s.retries[i - 2] }
 }
 
-priv fn update_rtt(mut srtt: u64, mut variation: u64, mut rto: u64, mut stable: u8, mut counted: bool, elapsed: u64) {
+// Retain the peaks for the current and previous windows. ACKs in
+// one service tick can raise the peak but advance the window only once.
+// update_rtt bounds elapsed samples to 10 seconds before narrowing.
+priv struct Peaks {
+    prior: u16 = 0
+    recent: u16 = 0
+    ticks: u8 = 0
+}
+
+@inline(always)
+priv fn update_rtt(mut srtt: u64, mut variation: u64, mut rto: u64, mut stable: u8, mut counted: bool, mut peaks: Peaks, elapsed: u64) {
+    // Once the integer EWMA has converged, another identical sample
+    // cannot change the estimate. Drift invalidates the old peak history.
+    if elapsed == srtt && srtt > 0 && variation <= 2 && stable == 64 { counted = true; return }
     let sample = std.num.clamp(elapsed, 1, 10000)
+    if stable >= 32 && sample != srtt { peaks = Peaks {} }
+    if !counted {
+        if peaks.ticks == 64 {
+            peaks.prior = peaks.recent
+            peaks.recent = 0
+            peaks.ticks = 0
+        }
+        peaks.ticks += 1
+    }
+    peaks.recent = std.num.max(peaks.recent.to_u64(), sample).to_u16()
     if sample != srtt || elapsed == 0 {
         stable = 0
     } else if !counted && stable < 64 { stable += 1 }
@@ -431,6 +456,7 @@ priv fn update_rtt(mut srtt: u64, mut variation: u64, mut rto: u64, mut stable: 
 
 // Only a covering ACK may release the dense run. Preserve one RTT
 // sample per datagram, as in the ordinary slot scan.
+@inline(always)
 priv fn release_direct(mut p: Peer) {
     let extra = p.tx[p.tx_count.to_u64() - 1].packets[0] - p.tx[0].packets[0]
     for i in 0..p.tx_count.to_u64() { p.tx[i].live = false }
@@ -440,9 +466,9 @@ priv fn release_direct(mut p: Peer) {
     p.direct = false
     p.tx_cursor = std.u16.MAX
     let sample = p.now - p.tx[0].initial
-    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, sample)
+    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, sample)
     for _ in 0..extra {
-        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, sample)
+        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, sample)
     }
 }
 
@@ -465,7 +491,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
         p.tx_count = 0
         p.tx_free = 0
         p.confirmed += 1
-        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, p.now - p.tx[0].initial)
+        update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, p.now - p.tx[0].initial)
         return 1
     }
     let sampled: u64 = 0
@@ -474,7 +500,7 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
         let slot = index
         index += 1
         if !s.live || s.tries == 0 || s.msg.mode > UNORDERED { continue }
-        for i in 0..s.tries {
+        for i in 0..s.tries.to_u64() {
             let number = attempt(s, i)
             if number >= first && number <= last {
                 s.live = false
@@ -493,19 +519,19 @@ priv fn confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                     p.confirmed += 1
                 }
                 // Distinct transmission numbers make a late ACK for the original unambiguous
-                if i + 1 < s.tries {
+                if i + 1 < s.tries.to_u64() {
                     p.spurious += 1
                     p.stable_rtt = 0
                 }
                 if i == 0 && sampled != number {
                     sampled = number
-                    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, p.now - s.initial)
+                    update_rtt(mut p.srtt, mut p.variation, mut p.rto, mut p.stable_rtt, mut p.rtt_counted, mut p.peaks, p.now - s.initial)
                 }
                 break
             }
         }
-        if s.live && last > s.highest && first > attempt(s, s.tries - 1) {
-            s.skips += std.num.min(3, last - std.num.max(first - 1, s.highest))
+        if s.live && last > s.highest && first > attempt(s, s.tries.to_u64() - 1) {
+            s.skips += std.num.min(3 - s.skips.to_u64(), last - std.num.max(first - 1, s.highest)).to_u8()
             s.highest = last
             if s.skips >= 3 { s.due = p.now }
         }
@@ -557,12 +583,14 @@ pub fn Peer.input_event(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
 
 // Only the next sequence is immediately deliverable without consulting
 // buffered data. Closing an unordered gap can also retire later bitmap bits.
+@inline(always)
 priv fn next_reliable(p: Peer, m: Message) -> bool {
     if m.mode == ORDERED && m.flow == 0 { return m.seq - 1 == p.primary.delivered }
     let state = lane_state(p, m.flow.to_u64())
     if m.mode == ORDERED { m.seq - 1 == state.delivered } else { m.mode == UNORDERED && m.seq - 1 == state.floor }
 }
 
+@inline(always)
 priv fn advance_reliable(mut p: Peer, m: Message) {
     if m.mode == ORDERED { delivered_through(mut p, m.flow.to_u64(), m.seq) }
     else { lane_mark(mut p, m.flow.to_u64(), m.seq) }
@@ -972,7 +1000,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         mark_served(mut p, f)
     }
     for i in chosen..chosen + count {
-        let tries = p.tx[i].tries
+        let tries = p.tx[i].tries.to_u64()
         if tries > 0 { p.resent += 1 }
         if tries < 2 {
             p.tx[i].packets[tries] = p.packet
@@ -989,7 +1017,6 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
         }
         p.tx[i].tries += 1
         if p.tx[i].stride != 0 { p.extensions[0].transfers[p.tx[i].msg.flow.to_u64()].attempts += 1 }
-        p.tx[i].sent = p.now
         p.tx[i].skips = 0
         p.tx[i].highest = p.packet
         p.tx[i].due = p.now + retry_delay(p, tries)
