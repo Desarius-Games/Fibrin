@@ -3,7 +3,7 @@
 [![Sviluppato con Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
 
 **Libreria di trasporto UDP per giochi multiplayer in tempo reale, scritta in Blood da [Desarius Games](https://desarius.games/)**<br>
-Blood 0.0.28 · Fibrin 0.3.6 · ABI C 3 · Protocollo 2
+Blood 0.0.28 · Fibrin 0.3.7 · ABI C 3 · Protocollo 2
 
 [English](README.md) · [Compilazione](#compilare-su-linux) · [Test](#eseguire-i-test-del-nucleo) · [ABI C](#interfaccia-c) · [Ecosistema](#ecosistema-desarius) · [Benchmark](#benchmark) · [Licenze](#licenze) · [Contatta Desarius Games](https://desarius.games/licensing/)
 
@@ -15,7 +15,7 @@ L’applicazione fornisce i datagrammi UDP in ingresso e un orologio monotono. F
 
 **Questo repository contiene il nucleo autonomo di Fibrin.** Puoi usarlo secondo la [Mozilla Public License 2.0](LICENSE) oppure richiedere un [accordo commerciale separato](https://desarius.games/licensing/). Gli altri prodotti e le integrazioni Desarius richiedono licenze proprie.
 
-**Stato della 0.3.6** · Versione candidata per il collaudo. Abbiamo verificato 49 test del nucleo e la compilazione per Linux e Windows x64. La validazione su più macchine, una prova di lunga durata e la revisione indipendente per l’uso in produzione restano da completare.
+**Nucleo 0.3.7 su `main`** · [Cronologia](CHANGELOG.it.md) · Superati 49 test offline su Linux x64. Questa è una versione di sviluppo. La [candidata 0.3.6](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) ha pacchetti propri. Compila insieme la libreria e il suo header.
 
 ## Scegliere la modalità di consegna
 
@@ -45,7 +45,7 @@ mkdir -p build
 )
 ```
 
-Otterrai `build/libfibrin.so` e il corrispondente `build/fibrin.h`. Gli stessi sorgenti si compilano anche per Windows x64. Usa l’header generato insieme alla relativa libreria.
+Otterrai `build/libfibrin.so` e il corrispondente `build/fibrin.h`. Usa l’header generato insieme alla relativa libreria.
 
 <details>
 <summary><strong>Prova in C con un messaggio ordinato e la sua conferma</strong></summary>
@@ -176,6 +176,8 @@ flowchart LR
 Con **s** posizioni e **b** decisioni di invio, ripetere una scansione completa ogni volta può richiedere O(b × s) verifiche. Su una coda FIFO contigua e pronta il [cursore](src/peer.blood) avanza direttamente e la selezione richiede O(b). Posizioni vuote, priorità particolari o ritrasmissioni possono richiedere una scansione. Il calcolo riguarda solo la selezione. Codifica, copie e conferme continuano a consumare CPU.
 
 ## Benchmark
+
+**Misure storiche del collaudo 0.3.6.** Le tabelle mantengono le versioni e i carichi originali. Considera le versioni indicate quando confronti questi dati con una compilazione più recente.
 
 Abbiamo misurato due aspetti su Intel Core i9-12900K con Ubuntu 24.04 in WSL2. Nelle tabelle i valori più bassi sono migliori. I CSV contengono le singole misure. Gli eseguibili dei server e gli strumenti di prova interni restano privati.
 

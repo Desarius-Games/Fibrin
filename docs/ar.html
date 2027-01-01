@@ -91,7 +91,7 @@
 </svg></h1>
 <p class="subtitle"><mark>نقل البيانات عبر UDP للألعاب الآنية</mark></p>
 <p>طورنا Fibrin في Desarius Games كي لا يؤخر ضياع تحديث للموقع أمرًا قتاليًا في مسار آخر. تحدد اللعبة الرسائل التي يجب أن تصل بالترتيب وتلك التي يمكن استبدالها ببيانات أحدث.</p>
-<div class="versions" dir="ltr"><b>v0.3.6 · RC</b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
+<div class="versions" dir="ltr"><b><a href="https://github.com/Desarius-Games/Fibrin/blob/main/CHANGELOG.md">Fibrin · main</a></b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
 <div class="shell"><pre dir="ltr"><code>git clone https://github.com/Desarius-Games/Fibrin.git</code></pre><button type="button" class="copy" data-copied="تم النسخ" aria-live="polite" hidden>نسخ</button></div>
 <div class="actions"><a href="https://github.com/Desarius-Games/Fibrin" class="primary">GitHub ↗</a><a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md">README ↗</a><a href="#license">MPL 2.0 ↘</a></div>
 </div>
@@ -100,7 +100,7 @@
 <section class="block" id="benchmarks">
 <div><h2>قياس الأداء</h2><p>وقت المعالج لكل رسالة مرتبة بحجم 64 بايت في الذاكرة. يتفوق KCP C عند إرسال رسالة واحدة. يتذكر Fibrin الموقع الجاهز التالي لتقليل البحث المتكرر في الدفعات الكبيرة.</p><p class="note">القيم الأقل أفضل. لا تتنبأ القيم الوسيطة المحلية بزمن التأخير على الإنترنت.</p></div>
 <div>
-<div class="index"><b>01</b> النواة <span dir="ltr">64 B · ns</span></div>
+<div class="index"><b>01</b> النواة <span dir="ltr">0.3.6 · 64 B · ns</span></div>
 <table class="micro" dir="ltr" aria-label="النواة · ns">
 <thead><tr><th scope="col" dir="auto">الدفعة</th><td aria-hidden="true"></td><th scope="col">Fibrin</th><th scope="col">KCP C</th></tr></thead>
 <tbody><tr><th scope="row">1</th><td class="plot" aria-hidden="true"><i style="--v:96.332%"></i><i style="--v:49.706%"></i></td><td>240.83</td><td>124.27</td></tr><tr><th scope="row">4</th><td class="plot" aria-hidden="true"><i style="--v:42.066%"></i><i style="--v:32.422%"></i></td><td>105.16</td><td>81.05</td></tr><tr><th scope="row">8</th><td class="plot" aria-hidden="true"><i style="--v:30.148%"></i><i style="--v:30.160%"></i></td><td>75.37</td><td>75.40</td></tr><tr><th scope="row">16</th><td class="plot" aria-hidden="true"><i style="--v:24.444%"></i><i style="--v:29.638%"></i></td><td>61.11</td><td>74.10</td></tr><tr><th scope="row">32</th><td class="plot" aria-hidden="true"><i style="--v:23.270%"></i><i style="--v:29.071%"></i></td><td>58.18</td><td>72.68</td></tr><tr><th scope="row">64</th><td class="plot" aria-hidden="true"><i style="--v:23.042%"></i><i style="--v:28.450%"></i></td><td>57.61</td><td>71.12</td></tr></tbody>
@@ -113,7 +113,7 @@
 <div><h2>الغرفة · 64</h2><p>نقارن الخوادم بالكامل مع مضيف و63 ضيفًا عبر UDP محلي. رسالة واحدة فقط من كل 16 تتطلب تسليمًا موثوقًا. يستخدم R1 لهذا الغرض KCP C أو KCP2K.</p>
 <div class="comparison">معالج الخادم · Fibrin + Atrium<br><span dir="ltr"><b>−73.3%</b> vs R1 + KCP C</span><br><span dir="ltr"><b>−77.5%</b> vs R1 + KCP2K</span></div></div>
 <div>
-<div class="index"><b>02</b> الرسائل <span dir="ltr">18 × 30 240 = 544 320</span></div>
+<div class="index"><b>02</b> الرسائل <span dir="ltr">0.3.6 · 18 × 30 240 = 544 320</span></div>
 <table class="room" aria-label="الغرفة">
 <thead><tr><td></td><th scope="col" dir="ltr">Fibrin <wbr>+ Atrium</th><th scope="col" dir="ltr">R1 <wbr>+ KCP C</th><th scope="col" dir="ltr">R1 <wbr>+ KCP2K</th></tr></thead>
 <tbody><tr><th scope="row">معالج الخادم <small>%</small></th><td dir="ltr">0.933</td><td dir="ltr">3.495</td><td dir="ltr">4.151</td></tr><tr><th scope="row">PSS <small>MiB</small></th><td dir="ltr">28.705</td><td dir="ltr">44.004</td><td dir="ltr">49.567</td></tr><tr><th scope="row">التسليم <small>p50 · ms</small></th><td dir="ltr">0.208</td><td dir="ltr">0.207</td><td dir="ltr">0.231</td></tr><tr><th scope="row">التسليم <small>p99 · ms</small></th><td dir="ltr">0.922</td><td dir="ltr">15.136</td><td dir="ltr">15.540</td></tr><tr><th scope="row">المدخلات <small>p99 · ms</small></th><td dir="ltr">0.981</td><td dir="ltr">1.043</td><td dir="ltr">1.485</td></tr><tr><th scope="row">الحالات <small>p99 · ms</small></th><td dir="ltr">0.723</td><td dir="ltr">0.922</td><td dir="ltr">2.271</td></tr><tr><th scope="row">بالترتيب <small>p99 · ms</small></th><td dir="ltr">0.375</td><td dir="ltr">19.568</td><td dir="ltr">19.895</td></tr><tr><th scope="row">بايتات IP <small>/ التسليم</small></th><td dir="ltr">227.28</td><td dir="ltr">230.25</td><td dir="ltr">230.37</td></tr></tbody>

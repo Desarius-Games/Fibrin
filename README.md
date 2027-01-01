@@ -3,7 +3,7 @@
 [![Built with Blood](docs/built-with-blood.svg)](https://github.com/anomalyco/blood)
 
 **A UDP transport library for real-time multiplayer games, written in Blood by [Desarius Games](https://desarius.games/)**<br>
-Blood 0.0.28 · Fibrin 0.3.6 · C ABI 3 · Wire protocol 2
+Blood 0.0.28 · Fibrin 0.3.7 · C ABI 3 · Wire protocol 2
 
 [Italiano](README.it.md) · [Build](#build-on-linux) · [Tests](#run-the-core-tests) · [C ABI](#c-interface) · [Ecosystem](#the-desarius-ecosystem) · [Benchmarks](#benchmarks) · [Licensing](#licensing) · [Contact Desarius Games](https://desarius.games/licensing/)
 
@@ -15,7 +15,7 @@ Your application supplies incoming UDP datagrams and a monotonic clock. Fibrin r
 
 **This repository contains the standalone Fibrin core.** Use it under the [Mozilla Public License 2.0](LICENSE) or obtain a [separate commercial agreement](https://desarius.games/licensing/). Other Desarius products and integrations require their own licenses.
 
-**0.3.6 status** · Release candidate for evaluation. We verified 49 core tests and Linux and Windows x64 builds. Multi-machine validation, a long soak and an independent production review are still pending.
+**Core 0.3.7 on `main`** · [Change history](CHANGELOG.md) · 49 offline tests passed on Linux x64. This is a development build. The [0.3.6 release candidate](https://github.com/Desarius-Games/Fibrin/releases/tag/v0.3.6-rc.1) has its own downloads. Build the matching library and header together.
 
 ## Choose a delivery mode
 
@@ -45,7 +45,7 @@ mkdir -p build
 )
 ```
 
-This creates `build/libfibrin.so` and its matching `build/fibrin.h`. The same source also builds on Windows x64. Keep the header with its matching library.
+This creates `build/libfibrin.so` and its matching `build/fibrin.h`. Keep the header with its matching library.
 
 <details>
 <summary><strong>Try an ordered message and its acknowledgment in C</strong></summary>
@@ -176,6 +176,8 @@ flowchart LR
 With **s** slots and **b** send decisions, scanning all slots each time can take O(b × s) inspections. On a dense, ready FIFO the [cursor](src/peer.blood) advances directly, reducing selection to O(b). Gaps, special priorities or retries can require a scan. This bound covers selection only. Encoding, copying and acknowledgments still cost CPU.
 
 ## Benchmarks
+
+**Historical measurements from the 0.3.6 evaluation.** The tables below retain the original builds and workloads. Use the version labels when comparing these numbers with a newer checkout.
 
 We measured two different questions on an Intel Core i9-12900K running Ubuntu 24.04 under WSL2. Lower values are better in the tables. The CSV files contain individual measurements. The private server binaries and test harnesses are outside this release.
 

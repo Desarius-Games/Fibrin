@@ -17,7 +17,10 @@ priv struct Slot {
     tries: u64 = 0
     skips: u64 = 0
     highest: u64 = 0
-    packets: [u64; 16] = [0; 16]
+    // Most sends complete on the first attempt. Only retain an overflow
+    // history on slots that have actually needed a third transmission.
+    packets: [u64; 2] = [0; 2]
+    retries: Vec<u64> = []
 }
 
 @derive(Copy)
@@ -43,6 +46,8 @@ pub struct Peer {
     search: Search = Search {}
     receive_limit: u64 = 1200
     scheduled: bool = false
+    controls: bool = false
+    receive_turn: u8 = 0
     negotiated: bool = false
     features: u16 = 3
     limit: u64 = 1200
@@ -264,13 +269,33 @@ priv fn Peer.ack(mut p: Peer, packet: u64) {
     let n = p.acks.len()
     if n > 0 && p.acks[n - 1].last == packet - 1 && packet - p.acks[n - 1].first < 256 {
         p.acks[n - 1].last = packet
-    } else if n < 256 {
-        p.acks.push(Ack { first: packet, last: packet })
+        return
     }
+    // A duplicate or a late arrival can fill a hole between the last
+    // two runs. Keep the 256-packet bound and never acknowledge a gap.
+    if n > 0 {
+        let tail = p.acks[n - 1]
+        if packet >= tail.first && packet <= tail.last { return }
+        if packet == tail.first - 1 && tail.last - packet < 256 {
+            if n > 1 && p.acks[n - 2].last == packet - 1 && tail.last - p.acks[n - 2].first < 256 {
+                p.acks[n - 2].last = tail.last
+                let _ = p.acks.try_pop()
+            } else {
+                p.acks[n - 1].first = packet
+            }
+            return
+        }
+    }
+    if n < 256 { p.acks.push(Ack { first: packet, last: packet }) }
+}
+
+priv fn attempt(s: Slot, i: u64) -> u64 {
+    if i < 2 { s.packets[i] } else { s.retries[i - 2] }
 }
 
 priv fn Peer.confirm(mut p: Peer, first: u64, last: u64) -> i32 {
     if last < first || last > p.packet { return BAD }
+    if p.tx_count == 0 { return 1 }
     p.tx_cursor = std.u64.MAX
     let sampled: u64 = 0
     let index: u64 = 0
@@ -279,7 +304,8 @@ priv fn Peer.confirm(mut p: Peer, first: u64, last: u64) -> i32 {
         index += 1
         if !s.live || s.tries == 0 || s.msg.mode > UNORDERED { continue }
         for i in 0..s.tries {
-            if s.packets[i] >= first && s.packets[i] <= last {
+            let number = attempt(s, i)
+            if number >= first && number <= last {
                 s.live = false
                 p.tx_count -= 1
                 p.tx_free = std.num.min(p.tx_free, slot)
@@ -297,8 +323,8 @@ priv fn Peer.confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 }
                 // Distinct transmission numbers make a late ACK for the original unambiguous
                 if i + 1 < s.tries { p.spurious += 1 }
-                if i == 0 && sampled != s.packets[i] {
-                    sampled = s.packets[i]
+                if i == 0 && sampled != number {
+                    sampled = number
                     let sample = std.num.clamp(p.now - s.initial, 1, 10000)
                     if p.srtt == 0 {
                         p.srtt = sample
@@ -313,7 +339,7 @@ priv fn Peer.confirm(mut p: Peer, first: u64, last: u64) -> i32 {
                 break
             }
         }
-        if s.live && last > s.highest && first > s.packets[s.tries - 1] {
+        if s.live && last > s.highest && first > attempt(s, s.tries - 1) {
             s.skips += std.num.min(3, last - std.num.max(first - 1, s.highest))
             s.highest = last
             if s.skips >= 3 { s.due = p.now }
@@ -428,18 +454,26 @@ priv fn Peer.ingest_packet(mut p: Peer, wire: [u8], mut dst: [u8]) -> i32 {
     status
 }
 
-// Validate the complete run and reserve its receive budget before accepting any member
-priv fn Peer.receive_group(mut p: Peer, first: Message, data: [u8]) -> i32 {
+// Shared by queued and direct delivery. Zero denotes an invalid run.
+priv fn group_size(p: Peer, first: Message, data: [u8]) -> u64 {
     let count: u64 = 0
     let at: u64 = 0
     while at < data.len() {
-        if at + 2 > data.len() || count == MAX_GROUP { return BAD }
+        if at + 2 > data.len() || count == MAX_GROUP { return 0 }
         let size = std.bytes.load_u16_le(data, at).to_u64()
-        if size > receive_maximum(p) { return BAD }
+        if size > receive_maximum(p) { return 0 }
         at += 2 + size
         count += 1
     }
-    if at != data.len() || count < 2 || first.seq > std.u64.MAX - (count - 1) { return BAD }
+    if at != data.len() || count < 2 || first.seq > std.u64.MAX - (count - 1) { return 0 }
+    count
+}
+
+// Validate the complete run and reserve its receive budget before accepting any member
+priv fn Peer.receive_group(mut p: Peer, first: Message, data: [u8]) -> i32 {
+    let count = group_size(p, first, data)
+    if count == 0 { return BAD }
+    let at: u64 = 0
     let last = first.seq + (count - 1)
     let floor = p.lanes[first.flow.to_u64()].delivered
     if last <= floor {
@@ -473,7 +507,7 @@ priv fn Peer.receive_group(mut p: Peer, first: Message, data: [u8]) -> i32 {
             needed -= 1
         }
     }
-    if needed > 0 && (used + needed > 248 || same + needed > 127) { return BLOCK }
+    if needed > 0 && (used + needed > receive_capacity(p, first.flow) - 8 || same + needed > 127) { return BLOCK }
     if p.serial > std.u64.MAX - needed { return stop_peer(mut p, STOP_COUNTER) }
     p.duplicates += count - needed
     at = 0
@@ -520,7 +554,7 @@ priv fn receive_data(mut p: Peer, m: Message, data: [u8]) -> i32 {
             return 1
         }
     }
-    let index = if p.rx_count == 0 { 0 } else { vacant(p.rx, m, head) }
+    let index = if p.rx_count == 0 { 0 } else { receive_slot(p, m, head) }
     if index == std.u64.MAX { return BLOCK }
     if p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
     if state_mode(m.mode) {
@@ -560,7 +594,32 @@ priv fn ready_event(p: Peer, i: u64) -> bool {
     m.mode != ORDERED || m.seq - 1 == p.lanes[m.flow.to_u64()].delivered
 }
 
+// Once control is explicitly configured, leave eight slots for it on
+// top of the existing per-flow headroom. State replacement costs no slot.
+priv fn receive_capacity(p: Peer, flow: u8) -> u64 {
+    if p.controls && p.lanes[flow.to_u64()].priority != CONTROL { 248 } else { 256 }
+}
+
+priv fn receive_slot(p: Peer, m: Message, head: bool) -> u64 {
+    let i = vacant(p.rx, m, head)
+    let cap = receive_capacity(p, m.flow)
+    if p.rx_count >= cap - if head { 0 } else { 8 } {
+        if i >= p.rx.len() || !p.rx[i].live { return std.u64.MAX }
+    }
+    i
+}
+
 priv fn oldest_event(p: Peer) -> u64 {
+    if p.controls && p.receive_turn != 7 && p.rx_count > 1 {
+        let control = p.rx.len()
+        for i in 0..p.rx.len() {
+            if p.rx[i].live && p.lanes[p.rx[i].msg.flow.to_u64()].priority == CONTROL &&
+                ready_event(p, i) && (control == p.rx.len() || p.rx[i].ticket < p.rx[control].ticket) {
+                control = i
+            }
+        }
+        if control != p.rx.len() { return control }
+    }
     if p.rx_front < p.rx.len() && ready_event(p, p.rx_front) { return p.rx_front }
     let chosen = p.rx.len()
     for i in 0..p.rx.len() {
@@ -579,6 +638,7 @@ pub fn Peer.event(mut p: Peer, mut dst: [u8]) -> i32 {
     let m = p.rx[chosen].msg
     if m.mode == ORDERED { p.lanes[m.flow.to_u64()].delivered = m.seq }
     if (p.features & DELTAS) != 0 && state_mode(m.mode) { state_ready(mut p.keys_in, m) }
+    if p.controls { p.receive_turn = (p.receive_turn + 1) & 7 }
     release_event(mut p, chosen)
     p.delivered_bytes += p.rx[chosen].data.len()
     p.rx_wait_max = std.num.max(p.rx_wait_max, p.now - p.rx[chosen].born)
@@ -587,16 +647,21 @@ pub fn Peer.event(mut p: Peer, mut dst: [u8]) -> i32 {
     n
 }
 
-// Pack only fresh, adjacent ordered items that are already due, never wait to fill a packet
+// Combine adjacent, already due messages. The first repair on a measured path may
+// replay neighbours from the same original packet. Subsequent repairs
+// stay independent so a nearly full receiver can accept just the head.
 priv fn Peer.group_count(p: Peer, chosen: u64, room: u64, single: u64) -> u64 {
     let first = p.tx[chosen].msg
-    if (p.features & GROUPS) == 0 || first.mode != ORDERED || p.tx[chosen].stride != 0 || p.tx[chosen].tries != 0 { return 1 }
+    let attempt_count = p.tx[chosen].tries
+    if (p.features & GROUPS) == 0 || first.mode != ORDERED || p.tx[chosen].stride != 0 ||
+        attempt_count > 1 || (attempt_count == 1 && p.srtt == 0) { return 1 }
     let size = single + 2
     let count: u64 = 1
     while count < MAX_GROUP && chosen + count < p.tx.len() {
         let i = chosen + count
         let m = p.tx[i].msg
-        if !p.tx[i].live || p.tx[i].stride != 0 || p.tx[i].tries != 0 || p.tx[i].due > p.now ||
+        if !p.tx[i].live || p.tx[i].stride != 0 || p.tx[i].tries != attempt_count || p.tx[i].due > p.now ||
+            (attempt_count == 1 && p.tx[i].packets[0] != p.tx[chosen].packets[0]) ||
             m.mode != ORDERED || m.flow != first.flow || m.seq <= first.seq || m.seq - first.seq != count ||
             p.tx[i].ticket <= p.tx[chosen].ticket || p.tx[i].ticket - p.tx[chosen].ticket != count { break }
         size += 2 + p.tx[i].data.len()
@@ -658,7 +723,7 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
     let compact = false
     if chosen < p.tx.len() {
         if p.packet == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
-        if p.tx[chosen].tries >= p.tx[chosen].packets.len() { return stop_peer(mut p, STOP_RETRIES) }
+        if p.tx[chosen].tries >= 16 { return stop_peer(mut p, STOP_RETRIES) }
         let m = p.tx[chosen].msg
         compact = m.mode == RAW && (p.features & COMPACT_RAW) != 0 && p.acks.is_empty() &&
             (!p.path.active || p.packet < 4294967295)
@@ -678,15 +743,21 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
     }
     if size == 0 { return 0 }
     if size > room { return SHORT }
-    if p.path.active && !paced(mut p, size, false, p.tx[chosen].tries > 0) { return 0 }
     let available = if p.acks.is_empty() { room } else { room - 5 }
-    if p.path.active {
-        let budget = std.num.min(p.path.tokens / 1000, p.path.window - p.path.inflight) - p.path.overhead
-        available = std.num.min(available, budget)
-        if p.path.peer_free < p.path.unacknowledged + MAX_GROUP { available = size }
-    }
+    if p.path.active && p.path.peer_free < p.path.unacknowledged + MAX_GROUP { available = size }
     let count = if chosen + 1 == p.tx.len() { 1 } else { p.group_count(chosen, available, size) }
-    if p.path.active { p.path.units = count }
+    if p.path.active {
+        // Pace the complete ready run. Chopping it at the current token
+        // balance adds a fresh header and ACK per piece, draining the
+        // very window needed for recovery. Never wait for new offers.
+        let cost = size
+        if count > 1 {
+            cost += 2 * count
+            for i in chosen + 1..chosen + count { cost += p.tx[i].data.len() }
+        }
+        if !paced(mut p, cost, false, p.tx[chosen].tries > 0) { return 0 }
+        p.path.units = count
+    }
     if p.tx_cursor != std.u64.MAX { p.tx_cursor += count }
     p.packet += 1
     p.burst += 1
@@ -694,7 +765,12 @@ priv fn Peer.emit(mut p: Peer, mut dst: [u8]) -> i32 {
     for i in chosen..chosen + count {
         let tries = p.tx[i].tries
         if tries > 0 { p.resent += 1 }
-        p.tx[i].packets[tries] = p.packet
+        if tries < 2 {
+            p.tx[i].packets[tries] = p.packet
+        } else {
+            if tries == 2 { p.tx[i].retries.clear() }
+            p.tx[i].retries.push(p.packet)
+        }
         if tries == 0 {
             p.tx[i].initial = p.now
             let wait = p.now - p.tx[i].born
@@ -745,7 +821,10 @@ pub fn Peer.next(p: Peer) -> u64 {
     let deadline = p.rx_expiry
     if p.search.testing { due = p.search.due }
     if !p.acks.is_empty() || (!p.search.testing && !p.refreshes.is_empty()) { due = p.now }
-    if p.tx_count != 0 {
+    if p.tx_count == 1 && p.tx[0].live {
+        due = std.num.min(due, p.tx[0].due)
+        deadline = std.num.min(deadline, p.tx[0].born + lifetime(p, p.tx[0].msg))
+    } else if p.tx_count != 0 {
         for s in p.tx {
             if s.live {
                 due = std.num.min(due, s.due)
@@ -770,7 +849,18 @@ pub fn Peer.pending(p: Peer) -> u64 {
     n
 }
 
+// Compute per-flow depths on demand. No counters to maintain on hot paths.
+priv fn flow_depth(slots: Vec<Slot>, flow: u8) -> u64 {
+    let depth: u64 = 0
+    for s in slots {
+        if s.live && s.msg.flow == flow { depth += 1 }
+    }
+    depth
+}
+
 pub fn Peer.stat(p: Peer, index: u32) -> u64 {
+    if index >= 64 && index < 72 { return flow_depth(p.tx, (index - 64).to_u8()) }
+    if index >= 72 && index < 80 { return flow_depth(p.rx, (index - 72).to_u8()) }
     match index {
         0 => p.pending(),
         1 => p.resent,
@@ -824,6 +914,8 @@ pub fn Peer.stat(p: Peer, index: u32) -> u64 {
         49 => p.search.probes,
         50 => if p.search.testing { 1 } else { 0 },
         51 => if p.search.suspect { 1 } else { 0 },
+        52 => if p.path.active { p.packet - p.path.history.len() } else { 0 },
+        53 => p.tx_count,
         _ => std.u64.MAX,
     }
 }
@@ -837,7 +929,7 @@ priv fn Peer.reserved(p: Peer) -> u64 {
     n += p.path.history.cap() * std.mem.size_of<Flight>()
     n += p.pool.cap() * std.mem.size_of<Vec<u8>>()
     for storage in p.pool { n += storage.cap() }
-    for s in p.tx { n += s.data.cap() }
+    for s in p.tx { n += s.data.cap() + 8 * s.retries.cap() }
     for s in p.rx { n += s.data.cap() }
     n
 }

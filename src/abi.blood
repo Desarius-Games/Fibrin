@@ -182,6 +182,99 @@ priv fn immediate_event(p: Peer, wire: [u8]) -> bool {
     (kind == ORDERED || kind == RAW) && (wire[3] & 128) == 0 && p.next() > p.now
 }
 
+// A lone untracked, unpaced ordered send still needs a retained payload
+// for loss recovery. Initialise that slot once, already in flight.
+priv fn direct_ordered(mut p: Peer, m: Message, data: [u8], mut dst: [u8]) -> u64 {
+    if p.tx_count != 0 || p.path.active || p.scheduled || p.search.testing || !p.acks.is_empty() ||
+        !p.refreshes.is_empty() || p.burst >= 64 || p.packet == std.u64.MAX ||
+        p.serial == std.u64.MAX || data.len() > p.maximum() { return 0 }
+    let lane = m.flow.to_u64()
+    if p.lanes[lane].ordered == std.u64.MAX { return 0 }
+    let msg = m
+    msg.seq = p.lanes[lane].ordered + 1
+    let size = header_size(ORDERED, wide(p.packet + 1, msg.seq)) + data.len()
+    if dst.len() < size { return 0 }
+    p.serial += 1
+    p.packet += 1
+    p.lanes[lane].ordered = msg.seq
+    put(mut p.tx, 0, msg, data, p.serial, p.now)
+    p.tx[0].tries = 1
+    p.tx[0].initial = p.now
+    p.tx[0].sent = p.now
+    p.tx[0].due = p.now + p.rto
+    p.tx[0].packets[0] = p.packet
+    p.tx[0].highest = p.packet
+    p.tx_count = 1
+    p.tx_free = 1
+    p.tx_cursor = 1
+    p.tx_expiry = p.now + RELIABLE_AGE
+    p.queue_samples += 1
+    p.burst += 1
+    p.admitted_bytes += data.len()
+    p.tx_bytes += size
+    p.sent_count += 1
+    let _ = encode(mut dst, p.session, p.packet, msg, data)
+    size
+}
+
+// Fast path for a complete in-order run of adjacent packets on one flow.
+// Preflight every group before writing anything. Returning zero delegates
+// all partial, reordered, paced or resource-limited cases to normal ingest.
+priv fn direct_groups(mut p: Peer, src: [u8], mut events: [u8]) -> u64 {
+    if (p.features & GROUPS) == 0 || p.path.active || p.search.testing || p.rx_count != 0 ||
+        p.controls || !p.acks.is_empty() || !p.refreshes.is_empty() ||
+        (p.tx_count != 0 && p.next() <= p.now) { return 0 }
+    let flow = (src[5] >> 3) & 7
+    let floor = p.lanes[flow.to_u64()].delivered
+    let first: u64 = 0
+    let total: u64 = 0
+    let count: u64 = 0
+    let at: u64 = 0
+    let bytes: u64 = 0
+    while at < src.len() {
+        if src.len() - at < 2 { return 0 }
+        let n = std.bytes.load_u16_le(src, at).to_u64()
+        at += 2
+        if n > p.receive_limit || n > src.len() - at { return 0 }
+        let wire = src[at..at + n]
+        let .Some(frame) = decode(wire, p.session, p.packet) else { return 0 }
+        if frame.msg.mode != GROUP || frame.first != 0 || frame.msg.flow != flow ||
+            frame.msg.seq - 1 != floor + total { return 0 }
+        if at == 2 { first = frame.packet }
+        if frame.packet < first || frame.packet - first != count { return 0 }
+        let members = group_size(p, frame.msg, wire[frame.start..])
+        if members == 0 || total + members > 127 { return 0 }
+        total += members
+        count += 1
+        bytes += n - frame.start - 2 * members
+        at += n
+    }
+    if p.serial > std.u64.MAX - total || events.len() < bytes + 22 * total { return 0 }
+    let out: u64 = 0
+    let seq = floor
+    at = 0
+    while at < src.len() {
+        let end = at + 2 + std.bytes.load_u16_le(src, at).to_u64()
+        at += 2 + header_size(GROUP, (src[at + 5] & 64) != 0)
+        while at < end {
+            let n = std.bytes.load_u16_le(src, at).to_u64()
+            seq += 1
+            std.bytes.store_u16_le_slice(mut events, out, (20 + n).to_u16())
+            let m = Message { mode: ORDERED, flow, seq }
+            let _ = event_bytes(mut events[out + 2..], m, src[at + 2..at + 2 + n])
+            out += 22 + n
+            at += 2 + n
+        }
+    }
+    p.serial += total
+    p.lanes[flow.to_u64()].delivered = seq
+    p.delivered_bytes += bytes
+    p.rx_bytes += src.len() - 2 * count
+    p.input_count += count
+    p.acks.push(Ack { first, last: first + (count - 1) })
+    out
+}
+
 // One handle lease and clock update for an entire service pass
 @export("fibrin_step")
 pub fn step(handle: u64, now: u64, incoming: [u8], offers: [u8], mut wire: [u8], mut events: [u8], mut result: [u64]) -> i32 {
@@ -195,7 +288,13 @@ pub fn step(handle: u64, now: u64, incoming: [u8], offers: [u8], mut wire: [u8],
     let p = state.view_of_mut()
     let status = p[0].advance(now)
     if status > 0 && !incoming.is_empty() {
-        if offers.is_empty() && events.len() >= 22 && wire.len() >= 27 && incoming.len() >= 12 &&
+        if incoming.len() >= 28 && (incoming[5] & 7) == GROUP && offers.is_empty() &&
+            wire.len() >= 27 && events.len() >= 44 {
+            result[3] = direct_groups(mut p[0], incoming, mut events)
+        }
+        if result[3] != 0 {
+            result[0] = incoming.len()
+        } else if offers.is_empty() && events.len() >= 22 && wire.len() >= 27 && incoming.len() >= 12 &&
             std.bytes.load_u16_le(incoming, 0).to_u64() == incoming.len() - 2 && immediate_event(p[0], incoming[2..]) {
             status = p[0].input_event(incoming[2..], mut events[2..])
             if status > 0 { result[0] = incoming.len() }
@@ -209,11 +308,15 @@ pub fn step(handle: u64, now: u64, incoming: [u8], offers: [u8], mut wire: [u8],
         }
     }
     if status > 0 && !offers.is_empty() {
-        if offers.len() >= 20 && offers[0] == RAW && wire.len() >= 12 &&
+        if offers.len() >= 20 && (offers[0] == RAW || offers[0] == ORDERED) && wire.len() >= 12 &&
             std.bytes.load_u16_le(offers, 2).to_u64() == offers.len() - 20 {
             let m = read_event(offers)
             if m.valid() && m.seq == 0 {
-                let n = p[0].try_raw(m.flow, offers[20..], mut wire[2..])
+                let n = if m.mode == RAW {
+                    p[0].try_raw(m.flow, offers[20..], mut wire[2..])
+                } else {
+                    direct_ordered(mut p[0], m, offers[20..], mut wire[2..]).to_i32()
+                }
                 if n > 0 {
                     std.bytes.store_u16_le_slice(mut wire, 0, n.to_u16())
                     result[1] = offers.len()
@@ -223,7 +326,7 @@ pub fn step(handle: u64, now: u64, incoming: [u8], offers: [u8], mut wire: [u8],
         }
         if result[1] == 0 { status = ingest(mut p[0], offers, false, mut result[1]) }
     }
-    if status > 0 && !wire.is_empty() && (p[0].tx_count != 0 || !p[0].acks.is_empty() ||
+    if status > 0 && result[2] == 0 && !wire.is_empty() && (p[0].tx_count != 0 || !p[0].acks.is_empty() ||
         p[0].search.testing || !p[0].refreshes.is_empty()) {
         status = drain_batch(mut p[0], 0, mut wire, mut result[2])
     }

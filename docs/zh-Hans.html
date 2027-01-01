@@ -91,7 +91,7 @@
 </svg></h1>
 <p class="subtitle"><mark>实时游戏的 UDP 传输</mark></p>
 <p>我们在 Desarius Games 开发 Fibrin，是为了让一次位置更新丢失时，另一条流上的战斗指令仍能及时送达。游戏决定哪些消息必须按序到达，哪些可以用新数据替换。</p>
-<div class="versions" dir="ltr"><b>v0.3.6 · RC</b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
+<div class="versions" dir="ltr"><b><a href="https://github.com/Desarius-Games/Fibrin/blob/main/CHANGELOG.md">Fibrin · main</a></b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
 <div class="shell"><pre dir="ltr"><code>git clone https://github.com/Desarius-Games/Fibrin.git</code></pre><button type="button" class="copy" data-copied="已复制" aria-live="polite" hidden>复制</button></div>
 <div class="actions"><a href="https://github.com/Desarius-Games/Fibrin" class="primary">GitHub ↗</a><a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md">README ↗</a><a href="#license">MPL 2.0 ↘</a></div>
 </div>
@@ -100,7 +100,7 @@
 <section class="block" id="benchmarks">
 <div><h2>性能测试</h2><p>内存中每条 64 字节有序消息消耗的 CPU 时间。单条消息时 KCP C 更快。Fibrin 记住下一个就绪位置，减少大批量处理时的重复查找。</p><p class="note">数值越低越好。本地中位数无法预测互联网延迟。</p></div>
 <div>
-<div class="index"><b>01</b> 核心 <span dir="ltr">64 B · ns</span></div>
+<div class="index"><b>01</b> 核心 <span dir="ltr">0.3.6 · 64 B · ns</span></div>
 <table class="micro" dir="ltr" aria-label="核心 · ns">
 <thead><tr><th scope="col" dir="auto">批量</th><td aria-hidden="true"></td><th scope="col">Fibrin</th><th scope="col">KCP C</th></tr></thead>
 <tbody><tr><th scope="row">1</th><td class="plot" aria-hidden="true"><i style="--v:96.332%"></i><i style="--v:49.706%"></i></td><td>240.83</td><td>124.27</td></tr><tr><th scope="row">4</th><td class="plot" aria-hidden="true"><i style="--v:42.066%"></i><i style="--v:32.422%"></i></td><td>105.16</td><td>81.05</td></tr><tr><th scope="row">8</th><td class="plot" aria-hidden="true"><i style="--v:30.148%"></i><i style="--v:30.160%"></i></td><td>75.37</td><td>75.40</td></tr><tr><th scope="row">16</th><td class="plot" aria-hidden="true"><i style="--v:24.444%"></i><i style="--v:29.638%"></i></td><td>61.11</td><td>74.10</td></tr><tr><th scope="row">32</th><td class="plot" aria-hidden="true"><i style="--v:23.270%"></i><i style="--v:29.071%"></i></td><td>58.18</td><td>72.68</td></tr><tr><th scope="row">64</th><td class="plot" aria-hidden="true"><i style="--v:23.042%"></i><i style="--v:28.450%"></i></td><td>57.61</td><td>71.12</td></tr></tbody>
@@ -113,7 +113,7 @@
 <div><h2>房间 · 64</h2><p>本地 UDP 测试包含一位房主和 63 位访客，比较的是完整服务器。每 16 条消息中仅一条需要可靠传输，R1 对此使用 KCP C 或 KCP2K。</p>
 <div class="comparison">服务器 CPU · Fibrin + Atrium<br><span dir="ltr"><b>−73.3%</b> vs R1 + KCP C</span><br><span dir="ltr"><b>−77.5%</b> vs R1 + KCP2K</span></div></div>
 <div>
-<div class="index"><b>02</b> 消息 <span dir="ltr">18 × 30 240 = 544 320</span></div>
+<div class="index"><b>02</b> 消息 <span dir="ltr">0.3.6 · 18 × 30 240 = 544 320</span></div>
 <table class="room" aria-label="房间">
 <thead><tr><td></td><th scope="col" dir="ltr">Fibrin <wbr>+ Atrium</th><th scope="col" dir="ltr">R1 <wbr>+ KCP C</th><th scope="col" dir="ltr">R1 <wbr>+ KCP2K</th></tr></thead>
 <tbody><tr><th scope="row">服务器 CPU <small>%</small></th><td dir="ltr">0.933</td><td dir="ltr">3.495</td><td dir="ltr">4.151</td></tr><tr><th scope="row">PSS <small>MiB</small></th><td dir="ltr">28.705</td><td dir="ltr">44.004</td><td dir="ltr">49.567</td></tr><tr><th scope="row">送达 <small>p50 · ms</small></th><td dir="ltr">0.208</td><td dir="ltr">0.207</td><td dir="ltr">0.231</td></tr><tr><th scope="row">送达 <small>p99 · ms</small></th><td dir="ltr">0.922</td><td dir="ltr">15.136</td><td dir="ltr">15.540</td></tr><tr><th scope="row">输入 <small>p99 · ms</small></th><td dir="ltr">0.981</td><td dir="ltr">1.043</td><td dir="ltr">1.485</td></tr><tr><th scope="row">状态 <small>p99 · ms</small></th><td dir="ltr">0.723</td><td dir="ltr">0.922</td><td dir="ltr">2.271</td></tr><tr><th scope="row">有序消息 <small>p99 · ms</small></th><td dir="ltr">0.375</td><td dir="ltr">19.568</td><td dir="ltr">19.895</td></tr><tr><th scope="row">IP 字节 <small>/ 送达</small></th><td dir="ltr">227.28</td><td dir="ltr">230.25</td><td dir="ltr">230.37</td></tr></tbody>

@@ -12,6 +12,10 @@ pub fn Peer.configure(mut p: Peer, flow: u8, priority: u8, ttl: u16) -> i32 {
     p.scheduled = true
     p.lanes[flow.to_u64()].priority = priority
     p.lanes[flow.to_u64()].ttl = ttl.to_u64()
+    p.controls = false
+    for lane in p.lanes {
+        if lane.priority == CONTROL { p.controls = true }
+    }
     1
 }
 

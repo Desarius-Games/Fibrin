@@ -91,7 +91,7 @@
 </svg></h1>
 <p class="subtitle"><mark>リアルタイムゲーム向け UDP 通信</mark></p>
 <p>Desarius Games が Fibrin を開発したのは、位置情報が一度失われても別のフローの戦闘命令を待たせないためです。順番を守る情報と最新の値で置き換える情報をゲーム側で選べます。</p>
-<div class="versions" dir="ltr"><b>v0.3.6 · RC</b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
+<div class="versions" dir="ltr"><b><a href="https://github.com/Desarius-Games/Fibrin/blob/main/CHANGELOG.md">Fibrin · main</a></b> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.28">Blood 0.0.28</a> · ABI 3 · UDP</div>
 <div class="shell"><pre dir="ltr"><code>git clone https://github.com/Desarius-Games/Fibrin.git</code></pre><button type="button" class="copy" data-copied="コピー済み" aria-live="polite" hidden>コピー</button></div>
 <div class="actions"><a href="https://github.com/Desarius-Games/Fibrin" class="primary">GitHub ↗</a><a href="https://github.com/Desarius-Games/Fibrin/blob/main/README.md">README ↗</a><a href="#license">MPL 2.0 ↘</a></div>
 </div>
@@ -100,7 +100,7 @@
 <section class="block" id="benchmarks">
 <div><h2>性能比較</h2><p>メモリ内で順序保証付きの 64 バイトのメッセージを処理する CPU 時間です。単発では KCP C が高速です。Fibrin は次に処理できる位置を覚え、大きなバッチで再検索を減らします。</p><p class="note">値が小さいほど高速です。ローカルの中央値からインターネット上の遅延は予測できません。</p></div>
 <div>
-<div class="index"><b>01</b> コア <span dir="ltr">64 B · ns</span></div>
+<div class="index"><b>01</b> コア <span dir="ltr">0.3.6 · 64 B · ns</span></div>
 <table class="micro" dir="ltr" aria-label="コア · ns">
 <thead><tr><th scope="col" dir="auto">一括件数</th><td aria-hidden="true"></td><th scope="col">Fibrin</th><th scope="col">KCP C</th></tr></thead>
 <tbody><tr><th scope="row">1</th><td class="plot" aria-hidden="true"><i style="--v:96.332%"></i><i style="--v:49.706%"></i></td><td>240.83</td><td>124.27</td></tr><tr><th scope="row">4</th><td class="plot" aria-hidden="true"><i style="--v:42.066%"></i><i style="--v:32.422%"></i></td><td>105.16</td><td>81.05</td></tr><tr><th scope="row">8</th><td class="plot" aria-hidden="true"><i style="--v:30.148%"></i><i style="--v:30.160%"></i></td><td>75.37</td><td>75.40</td></tr><tr><th scope="row">16</th><td class="plot" aria-hidden="true"><i style="--v:24.444%"></i><i style="--v:29.638%"></i></td><td>61.11</td><td>74.10</td></tr><tr><th scope="row">32</th><td class="plot" aria-hidden="true"><i style="--v:23.270%"></i><i style="--v:29.071%"></i></td><td>58.18</td><td>72.68</td></tr><tr><th scope="row">64</th><td class="plot" aria-hidden="true"><i style="--v:23.042%"></i><i style="--v:28.450%"></i></td><td>57.61</td><td>71.12</td></tr></tbody>
@@ -113,7 +113,7 @@
 <div><h2>ルーム · 64</h2><p>ローカル UDP でホスト 1 人とゲスト 63 人を接続し、サーバー全体を比較しました。確実な配信が必要な 16 件に 1 件だけを R1 は KCP C または KCP2K で処理します。</p>
 <div class="comparison">サーバー CPU · Fibrin + Atrium<br><span dir="ltr"><b>−73.3%</b> vs R1 + KCP C</span><br><span dir="ltr"><b>−77.5%</b> vs R1 + KCP2K</span></div></div>
 <div>
-<div class="index"><b>02</b> メッセージ <span dir="ltr">18 × 30 240 = 544 320</span></div>
+<div class="index"><b>02</b> メッセージ <span dir="ltr">0.3.6 · 18 × 30 240 = 544 320</span></div>
 <table class="room" aria-label="ルーム">
 <thead><tr><td></td><th scope="col" dir="ltr">Fibrin <wbr>+ Atrium</th><th scope="col" dir="ltr">R1 <wbr>+ KCP C</th><th scope="col" dir="ltr">R1 <wbr>+ KCP2K</th></tr></thead>
 <tbody><tr><th scope="row">サーバー CPU <small>%</small></th><td dir="ltr">0.933</td><td dir="ltr">3.495</td><td dir="ltr">4.151</td></tr><tr><th scope="row">PSS <small>MiB</small></th><td dir="ltr">28.705</td><td dir="ltr">44.004</td><td dir="ltr">49.567</td></tr><tr><th scope="row">配信 <small>p50 · ms</small></th><td dir="ltr">0.208</td><td dir="ltr">0.207</td><td dir="ltr">0.231</td></tr><tr><th scope="row">配信 <small>p99 · ms</small></th><td dir="ltr">0.922</td><td dir="ltr">15.136</td><td dir="ltr">15.540</td></tr><tr><th scope="row">入力 <small>p99 · ms</small></th><td dir="ltr">0.981</td><td dir="ltr">1.043</td><td dir="ltr">1.485</td></tr><tr><th scope="row">状態 <small>p99 · ms</small></th><td dir="ltr">0.723</td><td dir="ltr">0.922</td><td dir="ltr">2.271</td></tr><tr><th scope="row">順序保証 <small>p99 · ms</small></th><td dir="ltr">0.375</td><td dir="ltr">19.568</td><td dir="ltr">19.895</td></tr><tr><th scope="row">IP バイト数 <small>/ 配信</small></th><td dir="ltr">227.28</td><td dir="ltr">230.25</td><td dir="ltr">230.37</td></tr></tbody>

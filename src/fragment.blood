@@ -112,7 +112,7 @@ priv fn receive_part(mut p: Peer, frame: Message, data: [u8]) -> i32 {
         }
     }
     if p.lanes[f].joining { return BLOCK }
-    let index = vacant(p.rx, m, m.seq - floor == 1)
+    let index = receive_slot(p, m, m.seq - floor == 1)
     if index == std.u64.MAX { return BLOCK }
     if p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
     p.serial += 1

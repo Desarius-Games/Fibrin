@@ -199,11 +199,14 @@ test "group loss is repaired separately and a late group ACK still retires all m
     assert a.advance(200) == 1
     assert a.poll(mut buf) == 25 && b.input(buf[..25]) == 1
     assert b.event(mut buf) == 23
+    // Discard the repair ACK separately, so only the original group
+    // number can complete the four sends even with reverse coalescing.
+    assert b.poll(mut buf) == 17 && std.bytes.load_u32_le(buf, 12) == 2
     assert b.input(group[..42]) == 1
     assert b.duplicates == 1
     for _ in 0..3 { assert b.event(mut buf) == 23 }
     assert b.event(mut buf) == 0
-    assert b.poll(mut buf) == 17 && b.poll(mut buf) == 17
+    assert b.poll(mut buf) == 17 && std.bytes.load_u32_le(buf, 12) == 1 && buf[16] == 0
     assert a.input(buf[..17]) == 1 && a.pending() == 0 && a.confirmed == 4
     assert a.poll(mut buf) == 0
     assert b.input(group[..42]) == 1 && b.event(mut buf) == 0

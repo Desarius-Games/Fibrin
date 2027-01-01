@@ -14,7 +14,7 @@ Remove credentials, personal data and live player traffic before sending. If the
 
 ## Scope
 
-The current public release candidate is 0.3.6. You can also report problems in earlier versions. Identify the affected version even if you have not tried the latest one. This repository covers the core in [src](src/). Mention the specific Desarius component if the issue involves a separate product.
+Include the version in [the package manifest](src/package.blood) and the Git commit when reporting an issue on `main`. You can also report problems in earlier versions. Identify the affected version even if you have not tried the latest one. This repository covers the core in [src](src/). Mention the specific Desarius component if the issue involves a separate product.
 
 Fibrin handles datagram delivery. The host application is responsible for authenticating players, protecting traffic and managing resources. For native builds, the caller must follow the buffer and handle requirements in the [C interface guide](README.md#c-interface).
 
@@ -26,4 +26,4 @@ Indica, se disponibili, versione o commit, sistema operativo, architettura e ver
 
 Rimuovi credenziali, dati personali e traffico reale dei giocatori. Per informazioni sensibili, invia prima una sintesi e chiedici di concordare un canale adatto per i dettagli. Concorda con noi i tempi di divulgazione prima della pubblicazione.
 
-La versione candidata attuale è la 0.3.6. Puoi segnalare anche problemi delle versioni precedenti. Questo repository comprende il nucleo in [src](src/) e la sua [interfaccia C](README.it.md#interfaccia-c). Se il problema riguarda un altro prodotto Desarius, indicane il nome.
+Per le segnalazioni su `main` indica la versione nel [manifest](src/package.blood) e il commit Git. Puoi segnalare anche problemi delle versioni precedenti. Questo repository comprende il nucleo in [src](src/) e la sua [interfaccia C](README.it.md#interfaccia-c). Se il problema riguarda un altro prodotto Desarius, indicane il nome.
