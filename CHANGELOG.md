@@ -4,6 +4,10 @@
 
 The [manifest](src/package.blood) identifies the library version. Host integration notes describe how applications can use the existing core. Host programs and full SDKs are distributed separately. The history starts from the [0.3.6 public baseline](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.23 · Host integration with core 0.3.20
+
+- Spread application sends across the available budget and check for incoming datagrams between bursts.
+
 ## 0.3.22 · Host integration with core 0.3.20
 
 - Arm a single timer for the next deadline. If a reply and new data become ready together, service both before sleeping.
