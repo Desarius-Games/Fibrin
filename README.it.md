@@ -187,9 +187,63 @@ Con **s** posizioni e **b** decisioni di invio, ripetere una scansione completa 
 
 ## Benchmark
 
-**Misure storiche del collaudo 0.3.6.** Le tabelle mantengono le versioni e i carichi originali. Considera le versioni indicate quando confronti questi dati con una compilazione più recente.
+### Fibrin 0.3.29, ENet, KCP C e kcp2k a confronto
 
-Abbiamo misurato due aspetti su Intel Core i9-12900K con Ubuntu 24.04 in WSL2. Nelle tabelle i valori più bassi sono migliori. I CSV contengono le singole misure. Gli eseguibili dei server e gli strumenti di prova interni restano privati.
+**Fibrin ha il p99 complessivo più basso nelle tre prove UDP. ENet ha il p99 più basso sui messaggi persi al primo invio.** Con jitter il p99 complessivo è di 104,61 ms per Fibrin e 106,30 ms per ENet. Se si considerano solo i messaggi da recuperare, i valori sono rispettivamente 115,87 e 111,40 ms.
+
+#### Consegna ordinata su UDP diretto
+
+| p99 di consegna (ms) | Fibrin 0.3.29 | ENet 1.3.18 | KCP C | kcp2k |
+| --- | ---: | ---: | ---: | ---: |
+| Ritardo fisso · Tutti | **101,37** | 105,17 | 111,98 | 111,81 |
+| Jitter · Tutti | **104,61** | 106,30 | 113,59 | 113,73 |
+| Fine raffica · Tutti | **106,89** | 107,23 | 121,55 | 120,12 |
+| Ritardo fisso · Recuperi | 114,58 | **107,82** | 221,27 | 140,89 |
+| Jitter · Recuperi | 115,87 | **111,40** | 131,85 | 141,39 |
+| Fine raffica · Recuperi | 120,26 | **113,33** | 134,32 | 133,78 |
+
+Abbiamo misurato il tempo dall’invio dell’applicazione alla consegna in ordine. Il p99 è il tempo entro cui arriva il 99% dei messaggi. **Tutti** indica la mediana dei dieci p99 misurati nelle due direzioni di cinque prove, con 10.000 messaggi per trasporto e profilo. **Recuperi** indica il p99 calcolato sull’insieme dei soli messaggi persi al primo invio, compresa l’attesa della ritrasmissione.
+
+Ogni lato inviava un gruppo ogni 20 ms, alternando 1, 2, 3 e 4 messaggi da 64 byte. In ogni prova e per ogni direzione abbiamo scartato al primo invio gli stessi 12 gruppi su 400 (3%) per tutti i trasporti. Il ritardo fisso era di 30 ms per tratta. Gli altri due profili aggiungevano un jitter di ±4 ms. Nella prova di **fine raffica** abbiamo allungato di 200 ms la pausa dopo ogni sequenza di 16 gruppi. Le perdite potevano colpire solo l’ultimo gruppo di quattro messaggi. I messaggi persi al primo invio sono così saliti da 297 a 480 per trasporto. Più messaggi nello stesso pacchetto possono subire lo stesso ritardo, quindi le piccole differenze vanno interpretate con cautela.
+
+[Percentili UDP, perdite e ritrasmissioni (CSV)](docs/udp-0329.csv) · [Singole prove per direzione (CSV)](docs/udp-runs-0329.csv)
+
+#### Tempo CPU con adattatori .NET
+
+Ogni cella indica il **tempo CPU mediano in nanosecondi** che un peer impiega per inviare un messaggio e riceverne uno. KCP C ha il costo più basso per i messaggi singoli. Fibrin ha il costo più basso per i gruppi da 4, 8 e 16.
+
+| Messaggi per gruppo | Fibrin 0.3.29 | ENet 1.3.18 | KCP C | kcp2k |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 249,64 | 396,39 | **198,07** | 249,36 |
+| 4 | **105,69** | 267,87 | 132,60 | 174,53 |
+| 8 | **75,16** | 246,60 | 126,80 | 158,82 |
+| 16 | **58,89** | 236,04 | 129,25 | 153,00 |
+
+Due peer si sono scambiati in memoria messaggi da 64 byte alternando i gruppi tra due flussi. Ognuna delle sei prove ha misurato 100.000 messaggi per direzione dopo 1.000 cicli di riscaldamento. Il tempo simulato di andata e ritorno era di 60 ms senza perdite. Il tempo CPU include gli adattatori, le conferme e la verifica dei dati. Fibrin ha usato la sua API `Step`. [Sei prove per cella (CSV)](docs/cpu-0329.csv)
+
+<details>
+<summary><strong>Fibrin ed ENet su CPU condivisa · andata e ritorno, scambi al secondo e memoria a riposo</strong></summary>
+
+Client e server comunicavano in locale sulla stessa CPU logica, con un processo attivo sulla seconda CPU logica dello stesso nucleo. La tabella riporta le mediane di 64 prove native o 56 prove .NET per trasporto. Ogni prova ha misurato 8.192 scambi di andata e ritorno con un numero fisso di messaggi per scambio, da uno a quattro. Il tempo CPU comprende entrambi i processi, il loro avvio e la scrittura dei risultati.
+
+| Client e trasporto | p95 (µs) | p99 (µs) | CPU/scambio (µs) | Scambi/s |
+| --- | ---: | ---: | ---: | ---: |
+| Nativo · Fibrin 0.3.29 | 4,37 | 8,11 | 4,36 | 233.542 |
+| Nativo · ENet 1.3.18 | 10,96 | 20,30 | 9,95 | 101.817 |
+| .NET · Fibrin 0.3.29 | 5,25 | 10,04 | 8,90 | 179.984 |
+| .NET · ENet 1.3.18 | 15,73 | 30,64 | 16,04 | 61.528 |
+
+Su 2.048 peer inattivi, Fibrin ha richiesto **392 byte per peer** con le impostazioni di base e 768 con il controllo del percorso. ENet ha richiesto **547 byte** con un canale e 1.107 con otto, ripartendo fra i peer anche la memoria dei due host. Su sette prove, la mediana dell’aumento di memoria anonima proporzionale (PSS) per peer è stata di 564 byte per Fibrin base e 678 per ENet a un canale. Le configurazioni offrono funzionalità diverse.
+
+[Scambi locali per dimensione del gruppo (CSV)](docs/echo-0329.csv) · [Memoria dei peer inattivi (CSV)](docs/idle-0329.csv)
+
+</details>
+
+**Ambiente di prova.** Abbiamo confrontato [ENet 1.3.18](https://github.com/lsalzman/enet/tree/2662c0de09e36f2a2030ccc2c528a3e4c9e8138a), [KCP C](https://github.com/skywind3000/kcp/tree/b1a7a2101dcbb96017681a500d6b82bbe5a88766) e [kcp2k](https://github.com/MirrorNetworking/kcp2k/tree/66efda6686f649838d42f078fbaabf56ac449de4) sullo stesso Intel Core i9-12900K con Linux x64 in WSL2. La prova UDP ha usato due ambienti di rete isolati sullo stesso kernel, senza relay. Abbiamo completato la connessione ENet prima di misurare la consegna. Il jitter e i tempi di esecuzione dei processi variavano tra le prove. Il nucleo Fibrin 0.3.29 era compilato con ottimizzazione guidata dal profilo e usava il ritmo adattivo nella prova UDP. KCP C e kcp2k usavano MTU di 1.200 byte, finestre di 128 pacchetti, intervallo di 10 ms e ritrasmissione rapida impostata a 2. Il confronto su macchine fisiche resta da verificare.
+
+## Benchmark precedenti · Fibrin 0.3.6
+
+Queste prove precedenti usavano versioni e carichi diversi su Intel Core i9-12900K con Ubuntu 24.04 in WSL2. I CSV contengono le singole misure. Gli eseguibili dei server e gli strumenti di prova restano privati.
 
 ### Quanto costa il solo trasporto?
 

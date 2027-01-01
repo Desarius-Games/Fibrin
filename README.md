@@ -187,9 +187,63 @@ With **s** slots and **b** send decisions, scanning all slots each time can take
 
 ## Benchmarks
 
-**Historical measurements from the 0.3.6 evaluation.** The tables below retain the original builds and workloads. Use the version labels when comparing these numbers with a newer checkout.
+### Fibrin 0.3.29 vs ENet, KCP C and kcp2k
 
-We measured two different questions on an Intel Core i9-12900K running Ubuntu 24.04 under WSL2. Lower values are better in the tables. The CSV files contain individual measurements. The private server binaries and test harnesses are outside this release.
+**Fibrin had the lowest overall p99 in all three UDP tests. ENet had the lowest p99 for messages that needed recovery.** With jitter, the overall p99 was 104.61 ms for Fibrin and 106.30 ms for ENet. For messages lost on the first send, it was 115.87 ms and 111.40 ms respectively.
+
+#### Ordered delivery over direct UDP
+
+| Delivery p99 (ms) | Fibrin 0.3.29 | ENet 1.3.18 | KCP C | kcp2k |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed delay · All | **101.37** | 105.17 | 111.98 | 111.81 |
+| Jitter · All | **104.61** | 106.30 | 113.59 | 113.73 |
+| End of train · All | **106.89** | 107.23 | 121.55 | 120.12 |
+| Fixed delay · Recovery | 114.58 | **107.82** | 221.27 | 140.89 |
+| Jitter · Recovery | 115.87 | **111.40** | 131.85 | 141.39 |
+| End of train · Recovery | 120.26 | **113.33** | 134.32 | 133.78 |
+
+We timed each message from application submission to in-order delivery. The p99 is the time by which 99% of messages arrived. **All** reports the median of ten directional p99s from five bidirectional runs, covering 10,000 messages per transport and profile. **Recovery** reports one p99 across all messages lost on the first send, including the wait for retransmission.
+
+Each side sent a group every 20 ms, cycling through 1, 2, 3 and 4 messages of 64 bytes each. We dropped the same 12 of 400 groups (3%) on the first send for every transport, in each direction and run. Fixed delay was 30 ms one way. The other profiles added ±4 ms of jitter. In the **end-of-train** test, we added 200 ms to the gap after every 16 groups. Only the last group of four could be lost. That raised first-send losses from 297 to 480 messages per transport. Messages sharing a packet can share a delay, so small differences merit caution.
+
+[UDP percentiles, losses and retries (CSV)](docs/udp-0329.csv) · [Individual directions and runs (CSV)](docs/udp-runs-0329.csv)
+
+#### CPU time with .NET adapters
+
+Each cell shows **median CPU time in nanoseconds per peer** to send one message and receive one. KCP C used the least CPU for single messages. Fibrin used the least for bursts of 4, 8 and 16.
+
+| Messages per burst | Fibrin 0.3.29 | ENet 1.3.18 | KCP C | kcp2k |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 249.64 | 396.39 | **198.07** | 249.36 |
+| 4 | **105.69** | 267.87 | 132.60 | 174.53 |
+| 8 | **75.16** | 246.60 | 126.80 | 158.82 |
+| 16 | **58.89** | 236.04 | 129.25 | 153.00 |
+
+Two peers exchanged 64-byte messages in memory and alternated bursts between two streams. Each of six runs measured 100,000 messages per direction after 1,000 warm-up rounds. The simulated round trip was 60 ms with no loss. CPU time includes the adapters, acknowledgments and payload checks. Fibrin used its `Step` API. [Six runs per cell (CSV)](docs/cpu-0329.csv)
+
+<details>
+<summary><strong>Fibrin and ENet on a shared CPU · round trips, throughput and idle memory</strong></summary>
+
+Client and server shared one logical CPU on loopback while a background task ran on its SMT sibling. The table shows medians across 64 native or 56 .NET runs per transport. Each run measured 8,192 round trips at one fixed group size, from one to four messages per exchange. CPU time includes both processes, startup and output.
+
+| Client and transport | p95 (µs) | p99 (µs) | CPU/exchange (µs) | Exchanges/s |
+| --- | ---: | ---: | ---: | ---: |
+| Native · Fibrin 0.3.29 | 4.37 | 8.11 | 4.36 | 233,542 |
+| Native · ENet 1.3.18 | 10.96 | 20.30 | 9.95 | 101,817 |
+| .NET · Fibrin 0.3.29 | 5.25 | 10.04 | 8.90 | 179,984 |
+| .NET · ENet 1.3.18 | 15.73 | 30.64 | 16.04 | 61,528 |
+
+Across 2,048 idle peers, Fibrin requested **392 bytes per peer** with default settings and 768 with path control. ENet requested **547 bytes** with one channel and 1,107 with eight, including its two hosts spread across the peers. In seven runs the median increase in anonymous proportional set size (PSS) per peer was 564 bytes for default Fibrin and 678 for one-channel ENet. These configurations provide different features.
+
+[Loopback by burst size (CSV)](docs/echo-0329.csv) · [Idle peer measurements (CSV)](docs/idle-0329.csv)
+
+</details>
+
+**Test setup.** We tested [ENet 1.3.18](https://github.com/lsalzman/enet/tree/2662c0de09e36f2a2030ccc2c528a3e4c9e8138a), [KCP C](https://github.com/skywind3000/kcp/tree/b1a7a2101dcbb96017681a500d6b82bbe5a88766) and [kcp2k](https://github.com/MirrorNetworking/kcp2k/tree/66efda6686f649838d42f078fbaabf56ac449de4) on the same Intel Core i9-12900K running Linux x64 under WSL2. The UDP test used two isolated network namespaces on one kernel, with no relay. We completed the ENet handshake before timing delivery. Scheduling and jitter varied between runs. Fibrin used a profile-guided build of the 0.3.29 core with adaptive pacing in the UDP test. KCP C and kcp2k used a 1,200-byte MTU, 128-packet windows, a 10 ms interval and fast resend set to 2. These local runs do not establish performance across physical machines.
+
+## Earlier benchmarks · Fibrin 0.3.6
+
+These earlier tests used different workloads and builds on an Intel Core i9-12900K running Ubuntu 24.04 under WSL2. The CSV files contain individual measurements. The server binaries and test harnesses remain private.
 
 ### What does the transport cost on its own?
 
