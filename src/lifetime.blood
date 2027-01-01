@@ -31,16 +31,17 @@ priv fn trackable(p: Peer, id: u64) -> i32 {
     for s in p.tx {
         if s.live && s.id == id { return BAD }
     }
-    for outcome in p.outcomes {
+    if p.extensions.is_empty() { return 1 }
+    for outcome in p.extensions[0].outcomes {
         if outcome.id == id { return BAD }
     }
     1
 }
 
 pub fn Peer.receipt(mut p: Peer) -> Option<Receipt> {
-    if p.outcomes.is_empty() { return .None }
+    if p.extensions.is_empty() || p.extensions[0].outcomes.is_empty() { return .None }
     p.tracked -= 1
-    p.outcomes.try_remove(0)
+    p.extensions[0].outcomes.try_remove(0)
 }
 
 // Terminal results survive until the host drains them, including after a timeout
@@ -48,12 +49,13 @@ priv fn stop_peer(mut p: Peer, reason: u8) -> i32 {
     if !p.closed {
         p.closed = true
         p.reason = reason
+        if p.tracked == 0 { return CLOSED }
         for s in p.tx {
-            if s.live && s.id != 0 && s.stride == 0 { p.outcomes.push(receipt_for(s, reason)) }
+            if s.live && s.id != 0 && s.stride == 0 { p.extensions[0].outcomes.push(receipt_for(s, reason)) }
         }
-        for f in 0..p.transfers.len() {
-            let t = p.transfers[f]
-            if t.remaining > 0 && t.id != 0 { p.outcomes.push(transfer_result(t, f.to_u8(), reason)) }
+        for f in 0..p.extensions[0].transfers.len() {
+            let t = p.extensions[0].transfers[f]
+            if t.remaining > 0 && t.id != 0 { p.extensions[0].outcomes.push(transfer_result(t, f.to_u8(), reason)) }
         }
     }
     CLOSED
@@ -67,7 +69,7 @@ pub fn Peer.finish(mut p: Peer) -> u64 {
 priv fn accept_rx(mut p: Peer, m: Message, replacing: bool) {
     // An insertion after a dequeue can reuse a hole ahead of older events.
     if p.rx_count == 0 { p.rx_front = 0 }
-    else if replacing || p.rx_front != 0 { p.rx_front = std.u64.MAX }
+    else if replacing || p.rx_front != 0 { p.rx_front = std.u16.MAX }
     if !replacing { p.rx_count += 1 }
     let age = lifetime(p, m)
     p.rx_expiry = std.num.min(p.rx_expiry, p.now + age)
@@ -84,7 +86,7 @@ priv fn expire_peer(mut p: Peer) -> i32 {
                 if reliable { return stop_peer(mut p, STOP_RECEIVE_TIMEOUT) }
                 p.rx[i].live = false
                 p.rx_count -= 1
-                p.rx_front = std.u64.MAX
+                p.rx_front = std.u16.MAX
                 p.expired += 1
             } else {
                 p.rx_expiry = std.num.min(p.rx_expiry, end)
@@ -113,20 +115,26 @@ priv fn expire_peer(mut p: Peer) -> i32 {
 
 // Drop only empty caches. Sequence floors and generation history survive trimming
 pub fn Peer.trim(mut p: Peer) {
-    p.pool = []
-    if p.splits == 0 { p.transfers = [] }
-    if !p.windows.is_empty() {
-        let pending: u64 = 0
-        for window in p.windows {
-            for word in window.bits { pending = pending | word }
+    if !p.extensions.is_empty() {
+        p.extensions[0].pool = []
+        if p.splits == 0 { p.extensions[0].transfers = [] }
+        if !p.extensions[0].windows.is_empty() {
+            let pending: u64 = 0
+            for window in p.extensions[0].windows {
+                for word in window.bits { pending = pending | word }
+            }
+            if pending == 0 { p.extensions[0].windows = [] }
         }
-        if pending == 0 { p.windows = [] }
+        if p.extensions[0].refreshes.is_empty() { p.extensions[0].refreshes = [] }
+        if p.tracked == 0 { p.extensions[0].outcomes = [] }
+        if p.tracked == 0 && p.splits == 0 && p.rx_count == 0 && p.extensions[0].windows.is_empty() &&
+            p.extensions[0].refreshes.is_empty() && p.extensions[0].keys_in.is_empty() && p.extensions[0].keys_out.is_empty() {
+            p.extensions = []
+        }
     }
     if has_path(p) && p.path[0].history.is_empty() { p.path[0].history = [] }
     if p.rx_count == 0 { p.rx = [] }
     if p.acks.is_empty() { p.acks = [] }
-    if p.refreshes.is_empty() { p.refreshes = [] }
-    if p.tracked == 0 { p.outcomes = [] }
     for s in p.tx {
         if s.live { return }
     }

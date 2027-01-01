@@ -66,24 +66,25 @@ priv fn valid_delta(m: Message, data: [u8]) -> bool {
 
 // Missing bases never replace a pending state. Ask once per key per service pass
 priv fn request_full(mut p: Peer, m: Message) -> i32 {
+    ensure_extensions(mut p)
     p.missing_base += 1
-    for old in mut p.refreshes {
+    for old in mut p.extensions[0].refreshes {
         if same_key(old, m) {
             if newer(m, old) { old = m }
             return 1
         }
     }
-    if p.refreshes.len() >= 64 { return BLOCK }
-    p.refreshes.push(m)
+    if p.extensions[0].refreshes.len() >= 64 { return BLOCK }
+    p.extensions[0].refreshes.push(m)
     1
 }
 
 // Receiving a complete state can make a pending request redundant, sending one cannot
 priv fn satisfy_request(mut p: Peer, m: Message) {
-    for i in 0..p.refreshes.len() {
-        let request = p.refreshes[i]
+    for i in 0..p.extensions[0].refreshes.len() {
+        let request = p.extensions[0].refreshes[i]
         if same_key(request, m) && !newer(request, m) {
-            let _ = p.refreshes.try_remove(i)
+            let _ = p.extensions[0].refreshes.try_remove(i)
             p.replaced += 1
             return
         }
@@ -114,8 +115,9 @@ priv fn retire_request(mut p: Peer, m: Message) {
 
 // One notification per key and generation, with the original position and most recent need
 priv fn receive_request(mut p: Peer, m: Message) -> i32 {
-    for i in 0..p.keys_out.len() {
-        let key = p.keys_out[i]
+    if p.extensions.is_empty() { return 1 }
+    for i in 0..p.extensions[0].keys_out.len() {
+        let key = p.extensions[0].keys_out[i]
         if !key.matches(m) { continue }
         if key.generation != m.generation || key.version < m.seq || m.seq <= key.notified { return 1 }
         for j in 0..p.rx.len() {
@@ -124,7 +126,7 @@ priv fn receive_request(mut p: Peer, m: Message) -> i32 {
                 old.generation == m.generation {
                 p.rx[j].msg.seq = m.seq
                 p.rx[j].born = p.now
-                p.keys_out[i].notified = m.seq
+                p.extensions[0].keys_out[i].notified = m.seq
                 p.replaced += 1
                 reset_rx_expiry(mut p)
                 return 1
@@ -133,7 +135,7 @@ priv fn receive_request(mut p: Peer, m: Message) -> i32 {
         let event = m
         event.mode = REFRESH
         let status = receive_data(mut p, event, b"")
-        if status == 1 { p.keys_out[i].notified = m.seq }
+        if status == 1 { p.extensions[0].keys_out[i].notified = m.seq }
         return status
     }
     1
@@ -141,8 +143,8 @@ priv fn receive_request(mut p: Peer, m: Message) -> i32 {
 
 priv fn poll_request(mut p: Peer, mut dst: [u8]) -> i32 {
     if p.packet == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
-    if dst.len() < header_size(DELTA, wide(p.packet + 1, p.refreshes[0].seq)) { return SHORT }
-    let .Some(m) = p.refreshes.try_remove(0) else { return BAD }
+    if dst.len() < header_size(DELTA, wide(p.packet + 1, p.extensions[0].refreshes[0].seq)) { return SHORT }
+    let .Some(m) = p.extensions[0].refreshes.try_remove(0) else { return BAD }
     p.packet += 1
     p.burst += 1
     encode(mut dst, p.session, p.packet, m, b"")

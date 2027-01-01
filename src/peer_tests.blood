@@ -411,7 +411,7 @@ test "expired or unread bases cannot be displaced by a dependent delta" {
     assert a.poll(mut w) == 31 && b.input(w[..31]) == 1
     assert a.send(d, change) == 1 && a.poll(mut w) == 39
     assert b.input(w[..39]) == 1 && b.input(w[..39]) == 1
-    assert b.missing_base == 2 && b.refreshes.len() == 1 && b.rx_count == 1
+    assert b.missing_base == 2 && b.extensions[0].refreshes.len() == 1 && b.rx_count == 1
     assert b.event(mut w) == 21 && w[0] == SEQUENCED && w[20] == 'x'
     assert b.poll(mut w[..29]) == SHORT
     assert b.poll(mut w) == 30 && a.input(w[..30]) == 1

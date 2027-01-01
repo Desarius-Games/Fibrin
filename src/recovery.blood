@@ -34,6 +34,20 @@ priv fn retry_delay(p: Peer, tries: u64) -> u64 {
     std.num.min(2000, interval << backoff)
 }
 
+// When the application is already sending after processing its input,
+// look for missing feedback on a previously uniform unpaced path. Keep
+// the timer margin when only reading packets, so another ACK from this
+// same tick can still arrive. A late original disables the shortcut.
+priv fn repair_on_send(mut p: Peer) {
+    if p.stable_rtt < 64 || p.spurious != 0 || p.variation > 2 || p.srtt < 50 || p.srtt >= p.rto ||
+        p.scheduled || has_path(p) || p.tx_cursor != std.u16.MAX { return }
+    for s in mut p.tx {
+        if s.live && s.tries == 1 && s.stride == 0 && s.due > p.now && p.now - s.initial >= p.srtt {
+            s.due = p.now
+        }
+    }
+}
+
 // SPDX-License-Identifier: MPL-2.0
 // Alternative commercial terms are available from Desarius Games S.R.L.
 // https://desarius.games/licensing/

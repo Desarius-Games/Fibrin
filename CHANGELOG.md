@@ -4,6 +4,10 @@
 
 The [manifest](src/package.blood) identifies the library version. Host integration notes describe how applications can use the existing core. Host programs and full SDKs are distributed separately. The history starts from the [0.3.6 public baseline](https://github.com/Desarius-Games/Fibrin/tree/v0.3.6-rc.1).
 
+## 0.3.12
+
+- Blood and C now share the same service step. Fibrin can recover earlier when round trips are stable.
+
 ## 0.3.11
 
 - Service consecutive ordered datagrams together and avoid a queue copy for ready unordered events.

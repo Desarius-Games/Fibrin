@@ -26,7 +26,7 @@ pub fn Peer.reliable_limit(p: Peer) -> u64 {
 
 // Validate the entire reservation before assigning the message sequence
 priv fn can_split(p: Peer, f: u64, count: u64) -> bool {
-    if f < p.transfers.len() && p.transfers[f].remaining > 0 { return false }
+    if !p.extensions.is_empty() && f < p.extensions[0].transfers.len() && p.extensions[0].transfers[f].remaining > 0 { return false }
     let used = count
     let lane = count
     for s in p.tx {
@@ -42,10 +42,11 @@ priv fn split_send(mut p: Peer, msg: Message, id: u64, data: [u8]) {
     let stride = p.maximum()
     let count = (data.len() + stride - 1) / stride
     let f = msg.flow.to_u64()
-    while p.transfers.len() <= f { p.transfers.push(Transfer {}) }
-    p.transfers[f] = Transfer { id, remaining: count, mode: msg.mode, seq: msg.seq }
+    ensure_extensions(mut p)
+    while p.extensions[0].transfers.len() <= f { p.extensions[0].transfers.push(Transfer {}) }
+    p.extensions[0].transfers[f] = Transfer { id, remaining: count, mode: msg.mode, seq: msg.seq }
     p.splits += 1
-    p.tx_count += count
+    p.tx_count += count.to_u16()
     let header: [u8; 7] = [0; 7]
     header[0] = msg.mode
     std.bytes.store_u16_le_slice(mut header, 1, data.len().to_u16())
@@ -113,27 +114,28 @@ priv fn receive_part(mut p: Peer, frame: Message, data: [u8]) -> i32 {
             return take_segment(mut p, i, total, stride, offset, data[PART_BYTES..])
         }
     }
-    if p.joining[f] { return BLOCK }
+    if !p.extensions.is_empty() && p.extensions[0].joining[f] { return BLOCK }
     let index = receive_slot(p, m, m.seq - floor == 1)
     if index == std.u64.MAX { return BLOCK }
     if p.serial == std.u64.MAX { return stop_peer(mut p, STOP_COUNTER) }
     p.serial += 1
     put(mut p.rx, index, m, b"", p.serial, p.now)
-    if p.pool.try_pop() is .Some(storage) { p.rx[index].data = move storage }
+    ensure_extensions(mut p)
+    if p.extensions[0].pool.try_pop() is .Some(storage) { p.rx[index].data = move storage }
     p.rx[index].data.clear()
     let _ = p.rx[index].data.write_zeroed_u8(total) { mut dst => dst.len() }
     p.rx[index].stride = stride
     p.rx[index].mask = [0; 2]
     p.rx[index].missing = (total + stride - 1) / stride
-    p.joining[f] = true
+    p.extensions[0].joining[f] = true
     accept_rx(mut p, m, false)
     take_segment(mut p, index, total, stride, offset, data[PART_BYTES..])
 }
 
 priv fn recycle_join(mut p: Peer, i: u64) {
-    p.joining[p.rx[i].msg.flow.to_u64()] = false
+    p.extensions[0].joining[p.rx[i].msg.flow.to_u64()] = false
     let storage = std.mem.replace(mut p.rx[i].data, Vec.new<u8>())
-    p.pool.push(move storage)
+    p.extensions[0].pool.push(move storage)
 }
 
 // SPDX-License-Identifier: MPL-2.0

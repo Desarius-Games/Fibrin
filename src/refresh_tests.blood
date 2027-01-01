@@ -61,16 +61,16 @@ test "a pending request survives an older base but not a superseding full state"
     assert request_full(mut b, m) == 1
     m.mode = SEQUENCED
     m.seq = 5
-    assert receive_data(mut b, m, b"old") == 1 && b.refreshes.len() == 1
+    assert receive_data(mut b, m, b"old") == 1 && b.extensions[0].refreshes.len() == 1
     m.seq = 7
-    assert receive_data(mut b, m, b"fresh") == 1 && b.refreshes.is_empty()
+    assert receive_data(mut b, m, b"fresh") == 1 && b.extensions[0].refreshes.is_empty()
     m.mode = DELTA
     m.seq = 8
     assert request_full(mut b, m) == 1
     m.mode = SEQUENCED
     m.generation = 3
     m.seq = 1
-    assert receive_data(mut b, m, b"new") == 1 && b.refreshes.is_empty()
+    assert receive_data(mut b, m, b"new") == 1 && b.extensions[0].refreshes.is_empty()
 }
 
 test "full admission preserves unrelated events and never evicts state history" {
@@ -83,7 +83,7 @@ test "full admission preserves unrelated events and never evicts state history" 
         m.key = i.to_u32()
         assert a.send(m, b"x") == 1 && a.poll(mut w) == 31
     }
-    assert a.keys_out.len() == 256 && std.mem.size_of<StateHead>() <= 32
+    assert a.extensions[0].keys_out.len() == 256 && std.mem.size_of<StateHead>() <= 32
     m.mode = DELTA
     m.key = 0
     m.seq = 2
@@ -99,7 +99,7 @@ test "full admission preserves unrelated events and never evicts state history" 
     assert receive_request(mut a, m) == 1 && a.rx_count == 248 && a.stat(13) == used
     m.mode = SEQUENCED
     m.key = 256
-    assert a.send(m, b"x") == BLOCK && a.rx_count == 248 && a.keys_out.len() == 256
+    assert a.send(m, b"x") == BLOCK && a.rx_count == 248 && a.extensions[0].keys_out.len() == 256
     assert a.event(mut w) == 20 && w[0] == REFRESH && std.bytes.load_u64_le(w, 12) == 4
     m.mode = DELTA
     m.key = 1
@@ -115,7 +115,7 @@ test "full admission preserves unrelated events and never evicts state history" 
     m.mode = SEQUENCED
     m.generation = 2
     m.seq = 1
-    assert a.send(m, b"new") == 1 && a.keys_out.len() == 256
+    assert a.send(m, b"new") == 1 && a.extensions[0].keys_out.len() == 256
 }
 
 // SPDX-License-Identifier: MPL-2.0

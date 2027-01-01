@@ -71,7 +71,7 @@ test "outage expires disposable input and retries only the outstanding command" 
     assert a.poll(mut w) == 23 && b.input(w[..23]) == 1 && b.input(w[..23]) == 1
     assert b.event(mut w) == 21 && b.event(mut w) == 0 && b.duplicates == 1
     assert b.poll(mut w) == 27 && a.input(w[..27]) == 1 && a.pending() == 0
-    assert a.outcomes.len() == 1 && a.outcomes[0].reason == 0 && a.outcomes[0].attempts == 2
+    assert a.extensions[0].outcomes.len() == 1 && a.extensions[0].outcomes[0].reason == 0 && a.extensions[0].outcomes[0].attempts == 2
 }
 
 test "size discovery reduces the path after silent loss and confirms it in each direction" {
